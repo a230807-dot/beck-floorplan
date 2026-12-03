@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>工地戰情室｜貝克室內裝修</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/dashboard.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand">
+    <span class="brand-mark">貝克</span>
+    <h1>工地戰情室</h1>
+  </div>
+  <div class="clock">
+    <div id="clock-time">--:--</div>
+    <div id="clock-date"></div>
+  </div>
+  <div class="top-right">
+    <div class="sync" id="sync"><span class="sync-dot"></span><span id="sync-text">載入中…</span></div>
+    <div class="url" id="url"></div>
+    <a class="btn" href="/edit">✏️ 編輯資料</a>
+    <button class="btn" id="btn-fs" type="button">⛶ 全螢幕</button>
+  </div>
+</header>
+
+<section class="alerts" id="alerts" aria-label="警示欄"></section>
+
+<section class="summary" id="summary"></section>
+
+<main class="cards" id="cards"></main>
+
+<section class="gantt-wrap">
+  <div class="sec-head">
+    <h2>工班排程 <small>未來 4 週</small></h2>
+    <div class="legend"><span class="lg lg-ok"></span>已排 <span class="lg lg-bad"></span>撞期（同工班同時排兩個工地）<span class="lg lg-today"></span>今天</div>
+  </div>
+  <div class="gantt" id="gantt"></div>
+</section>
+
+<footer class="foot">每 15 秒自動更新 · 資料來源：公司內網 · <span id="gen"></span></footer>
+
+<script src="/common.js"></script>
+<script src="/dashboard.js"></script>
+</body>
+</html>
