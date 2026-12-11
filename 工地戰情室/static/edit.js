@@ -1,0 +1,473 @@
+// 編輯頁
+const state = { info: null, sites: [], crews: [], current: null, detail: null, creating: false };
+const $ = s => document.querySelector(s);
+const LIGHT_OPTS = [['', '自動判斷'], ['green', '🟢 綠'], ['yellow', '🟡 黃'], ['red', '🔴 紅']];
+
+// ── 小工具 ──
+function toast(msg, err) {
+  const t = $('#toast');
+  t.textContent = msg;
+  t.className = 'toast show' + (err ? ' err' : '');
+  clearTimeout(t._h);
+  t._h = setTimeout(() => (t.className = 'toast' + (err ? ' err' : '')), err ? 3500 : 1600);
+}
+
+function editor() {
+  const v = $('#editor').value;
+  if (!v) {
+    const lab = $('.editor');
+    lab.classList.remove('need'); void lab.offsetWidth; lab.classList.add('need');
+    $('#editor').focus();
+    throw new Error('請先在右上角選擇「修改人」');
+  }
+  return v;
+}
+
+async function write(method, url, body = {}, okMsg = '已儲存') {
+  try {
+    const data = await api(method, url, { ...body, editor: editor() });
+    toast(okMsg);
+    return data;
+  } catch (e) {
+    toast(e.message, true);
+    throw e;
+  }
+}
+
+// ── 密碼 ──
+let loginWaiters = [];
+
+// common.js 的 api() 遇到 401 會呼叫這裡：把密碼畫面蓋上來
+function onAuthNeeded() {
+  if (!$('#login').hidden) return;
+  $('#login').hidden = false;
+  $('#login-msg').textContent = state.info ? '登入已過期，請重新輸入密碼' : '';
+  setTimeout(() => $('#pin').focus(), 50);
+}
+
+function waitLogin() {
+  return new Promise(res => loginWaiters.push(res));
+}
+
+async function doLogin(e) {
+  e.preventDefault();
+  const pin = $('#pin').value.trim();
+  if (!/^\d{4}$/.test(pin)) { $('#login-msg').textContent = '請輸入 4 位數字'; return; }
+  $('#btn-login').disabled = true;
+  try {
+    const r = await api('POST', '/api/login', { pin });
+    $('#pin').value = '';
+    $('#login-msg').textContent = '';
+    $('#login').hidden = true;
+    $('#pin-warn').hidden = !r.pin_default;
+    loginWaiters.forEach(f => f(r)); loginWaiters = [];
+    if (!$('#editor').value) { // 輸入密碼後接著選「修改人」
+      const lab = $('.editor');
+      lab.classList.remove('need'); void lab.offsetWidth; lab.classList.add('need');
+      $('#editor').focus();
+    }
+  } catch (err) {
+    $('#pin').value = '';
+    $('#login-msg').textContent = err.message;
+    $('#pin').focus();
+  } finally {
+    $('#btn-login').disabled = false;
+  }
+}
+
+function renderSettings() {
+  state.current = null;
+  state.creating = false;
+  renderSiteList();
+  $('#detail').innerHTML = `
+  <section class="sec">
+    <div class="sec-title"><h2>⚙ 設定｜編輯頁密碼</h2></div>
+    <p class="hint">全公司共用一組 4 位數密碼。大螢幕不用密碼，只能看；編輯頁要先輸入密碼。<br>
+      連續輸入錯 5 次會鎖 10 分鐘。改密碼後，其他已登入的手機/電腦要用新密碼重新登入。</p>
+    <form class="pin-form" id="pin-form" autocomplete="off">
+      <label>目前密碼<input id="pin-old" type="password" inputmode="numeric" maxlength="4" autocomplete="off"></label>
+      <label>新密碼（4 位數字）<input id="pin-new" type="password" inputmode="numeric" maxlength="4" autocomplete="off"></label>
+      <label>再輸入一次新密碼<input id="pin-new2" type="password" inputmode="numeric" maxlength="4" autocomplete="off"></label>
+    </form>
+    <div class="actions"><button class="btn primary" type="button" id="btn-save-pin">💾 儲存新密碼</button></div>
+  </section>`;
+  history.replaceState(null, '', '/edit#settings');
+}
+
+// ── 載入 ──
+async function loadSites() {
+  const d = await api('GET', '/api/sites');
+  state.sites = d.sites;
+  state.crews = d.crews;
+  $('#crew-list').innerHTML = d.crews.map(c => `<option value="${esc(c)}">`).join('');
+  renderSiteList();
+}
+
+function renderSiteList() {
+  const showClosed = $('#show-closed').checked;
+  const list = state.sites.filter(s => showClosed || !s.closed);
+  $('#site-list').innerHTML = list.map(s => `
+    <li data-id="${s.id}" class="${s.id === state.current ? 'on' : ''}${s.closed ? ' closed' : ''}">
+      <span class="dot ${s.light}"></span>
+      <div><div class="nm">${esc(s.name)}</div>
+      <div class="meta">${esc(s.client)} · ${s.closed ? '已結案' : '進度 ' + s.progress + '%'}</div></div>
+    </li>`).join('') || '<li style="cursor:default;color:var(--muted)">沒有工地</li>';
+  $('#site-select').innerHTML = `<option value="">— 選擇工地（共 ${list.length} 個）—</option>` +
+    list.map(s => `<option value="${s.id}" ${s.id === state.current ? 'selected' : ''}>${s.light === 'red' ? '🔴' : s.light === 'yellow' ? '🟡' : s.light === 'green' ? '🟢' : '⚪'} ${esc(s.name)}${s.closed ? '（已結案）' : ''}</option>`).join('');
+}
+
+async function openSite(id, keepScroll) {
+  state.current = id;
+  state.creating = false;
+  const y = window.scrollY;
+  const focusKey = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.fk : null;
+  state.detail = await api('GET', `/api/sites/${id}`);
+  renderDetail();
+  renderSiteList();
+  if (keepScroll) window.scrollTo(0, y);
+  if (focusKey) {
+    const el = document.querySelector(`[data-fk="${focusKey}"]`);
+    if (el) el.focus({ preventScroll: true });
+  }
+  history.replaceState(null, '', `/edit#${id}`);
+}
+
+async function reload() {
+  await loadSites();
+  if (state.current) await openSite(state.current, true);
+}
+
+// ── 畫面 ──
+function siteForm(s, isNew) {
+  const f = (k, label, type = 'text', extra = '') =>
+    `<label${extra}>${label}<input data-f="${k}" data-fk="site-${k}" type="${type}" value="${esc(s[k] ?? '')}"${type === 'number' ? ' inputmode="numeric" min="0" step="1000"' : ''}></label>`;
+  const editors = state.info.editors;
+  const pick = (k, label) => `<label>${label}<input data-f="${k}" data-fk="site-${k}" list="people" value="${esc(s[k] ?? '')}"></label>`;
+  return `
+    <div class="grid" id="site-form">
+      ${f('name', '案名 *', 'text', ' class="wide"')}
+      ${f('client', '客戶姓名')}
+      ${f('phone', '電話', 'tel')}
+      ${f('address', '地址', 'text', ' class="wide"')}
+      ${pick('sales', '負責業務')}
+      ${pick('engineer', '負責工務')}
+      ${f('start_date', '開工日', 'date')}
+      ${f('end_date', '預計完工日', 'date')}
+      ${f('contract_amount', '合約總價（NT$）', 'number')}
+      <label class="wide">工地狀態燈（手動）
+        <div class="lights">${LIGHT_OPTS.map(([v, t]) => `<button type="button" data-light="${v}" class="${(s.manual_light || '') === v ? 'on' : ''}">${t}</button>`).join('')}</div>
+        <span class="hint">選「自動判斷」時由系統判斷；手動設成黃/紅會蓋過自動結果，但自動判斷出紅燈時一定會顯示紅燈。</span>
+      </label>
+    </div>
+    <datalist id="people">${editors.map(e => `<option value="${esc(e)}">`).join('')}</datalist>
+    <div class="actions">
+      <button class="btn primary" type="button" id="btn-save-site">${isNew ? '建立工地' : '💾 儲存基本資料'}</button>
+      ${isNew ? '<button class="btn" type="button" id="btn-cancel">取消</button>' : ''}
+    </div>`;
+}
+
+function readSiteForm() {
+  const o = {};
+  document.querySelectorAll('#site-form [data-f]').forEach(i => (o[i.dataset.f] = i.value));
+  const on = document.querySelector('#site-form .lights button.on');
+  o.manual_light = on ? on.dataset.light : '';
+  return o;
+}
+
+function renderNew() {
+  state.creating = true;
+  state.current = null;
+  renderSiteList();
+  $('#detail').innerHTML = `<section class="sec"><h2>＋ 新增工地</h2>
+    <p class="hint">建立後會自動帶入預設工序（${state.info.default_stages.join('→')}）和五期收款（10/20/30/30/10%），之後可以再調整。</p>
+    ${siteForm({}, true)}</section>`;
+  $('#detail').scrollIntoView({ behavior: 'smooth' });
+}
+
+function renderDetail() {
+  const { site: s, stages, materials, payments, notes, logs, analysis: a } = state.detail;
+  const lightName = { green: '正常（綠）', yellow: '注意（黃）', red: '延誤（紅）' }[a.light];
+  const stageNames = [...new Set(stages.map(x => x.name))];
+  const received = payments.filter(p => p.received).reduce((t, p) => t + p.amount, 0);
+  const total = payments.reduce((t, p) => t + p.amount, 0);
+
+  $('#detail').innerHTML = `
+  <section class="sec">
+    <div class="sec-title"><h2>${esc(s.name)}</h2>${s.closed ? '<span class="chip wait">已結案</span>' : ''}</div>
+    <div class="status-box">
+      <span class="dot ${a.light}"></span>
+      <div><b>目前狀態：${lightName}</b>　整體進度 ${a.progress}%（${a.done}/${a.total} 項完成）
+        ${a.manual_light ? `<span class="hint">｜手動設定：${LIGHT_OPTS.find(x => x[0] === a.manual_light)[1]}，自動判斷：${{ green: '綠', yellow: '黃', red: '紅' }[a.auto_light]}</span>` : ''}
+        ${a.reasons.length ? `<ul>${a.reasons.map(r => `<li>${esc(r)}</li>`).join('')}</ul>` : ''}
+      </div>
+    </div>
+    ${siteForm(s, false)}
+  </section>
+
+  <section class="sec">
+    <div class="sec-title"><h2>🔧 工序</h2><span class="hint">按「✓ 完成」會把這項改成完成，下一項自動變「進行中」。改欄位後離開欄位就會自動儲存。</span></div>
+    <div class="stage-head"><span>順序</span><span>工序</span><span>狀態</span><span>工班</span><span>預計進場</span><span>預計完成</span><span></span></div>
+    <div id="stages">${stages.map((st, i) => `
+      <div class="stage s-${st.status === '完成' ? 'done' : st.status === '進行中' ? 'doing' : 'todo'}${st.delayed ? ' late' : ''}${st.conflict ? ' clash' : ''}" data-stage="${st.id}">
+        <div class="seq"><button type="button" data-move="-1" ${i === 0 ? 'disabled' : ''} aria-label="上移">▲</button><button type="button" data-move="1" ${i === stages.length - 1 ? 'disabled' : ''} aria-label="下移">▼</button></div>
+        <div class="c-name"><input data-sf="name" data-fk="st-${st.id}-name" value="${esc(st.name)}" aria-label="工序名稱">${st.delayed ? '<span class="flag">⛔ 已過預計完成日</span>' : ''}</div>
+        <div class="c-st seg">${state.info.stage_status.map(v => `<button type="button" data-v="${v}" class="${st.status === v ? 'on' : ''}">${v}</button>`).join('')}</div>
+        <div class="c-crew"><input class="crew-in" data-sf="crew" data-fk="st-${st.id}-crew" list="crew-list" placeholder="工班名稱" value="${esc(st.crew)}" aria-label="工班">${st.conflict ? '<span class="flag">⚠ 這個工班同時段排了別的工地</span>' : ''}</div>
+        <div class="c-ps"><span class="mini">預計進場</span><input type="date" data-sf="plan_start" data-fk="st-${st.id}-ps" value="${esc(st.plan_start)}"></div>
+        <div class="c-pe"><span class="mini">預計完成</span><input type="date" data-sf="plan_end" data-fk="st-${st.id}-pe" value="${esc(st.plan_end)}"></div>
+        <div class="c-act" style="display:flex;gap:6px">
+          ${st.status !== '完成' ? '<button type="button" class="btn go" data-done style="flex:1">✓ 完成</button>' : '<span style="flex:1"></span>'}
+          <button type="button" class="btn icon danger" data-del-stage aria-label="刪除工序">🗑</button>
+        </div>
+      </div>`).join('')}</div>
+    <div class="addrow"><input id="new-stage" placeholder="新增工序名稱，例如：鋁窗、空調" list="stage-names"><button class="btn" type="button" id="btn-add-stage">＋ 新增工序</button></div>
+    <datalist id="stage-names">${['鋁窗', '空調', '冷氣', '地板', '壁紙', '玻璃', '廚具', '衛浴安裝', '窗簾'].map(x => `<option value="${x}">`).join('')}</datalist>
+  </section>
+
+  <section class="sec">
+    <div class="sec-title"><h2>🎨 客戶選材待辦</h2></div>
+    <div class="tbl" id="mats">${materials.map(m => `
+      <div class="mat" data-mat="${m.id}">
+        <div class="c-item"><input data-mf="item" data-fk="m-${m.id}-item" value="${esc(m.item)}" aria-label="項目"></div>
+        <div><input type="date" data-mf="due_date" data-fk="m-${m.id}-due" value="${esc(m.due_date)}" aria-label="截止日"></div>
+        <div><select data-mf="status" data-fk="m-${m.id}-st" aria-label="狀態">${state.info.mat_status.map(v => `<option ${m.status === v ? 'selected' : ''}>${v}</option>`).join('')}</select></div>
+        <div><input data-mf="note" data-fk="m-${m.id}-note" placeholder="備註" value="${esc(m.note)}"></div>
+        <div><button type="button" class="btn icon danger" data-del-mat aria-label="刪除">🗑</button></div>
+      </div>`).join('') || '<div class="hint">還沒有選材待辦</div>'}</div>
+    <div class="addrow"><input id="new-mat" placeholder="項目，例如：浴室磁磚花色"><input id="new-mat-due" type="date" style="flex:0 0 170px"><button class="btn" type="button" id="btn-add-mat">＋ 新增</button></div>
+  </section>
+
+  <section class="sec">
+    <div class="sec-title"><h2>💰 收款節點</h2>
+      <div class="right"><button class="btn small" type="button" id="btn-recalc">依合約總價重算金額</button></div></div>
+    <div class="tbl" id="pays">${payments.map(p => `
+      <div class="pay" data-pay="${p.id}">
+        <div class="num">第 ${p.seq} 期</div>
+        <div><input type="number" data-pf="pct" data-fk="p-${p.id}-pct" value="${p.pct}" inputmode="numeric" aria-label="比例%" title="比例 %"></div>
+        <div class="c-trig"><input data-pf="trigger_text" data-fk="p-${p.id}-tt" value="${esc(p.trigger_text)}" placeholder="觸發條件"></div>
+        <div class="c-stage"><select data-pf="trigger_stage" data-fk="p-${p.id}-ts" title="哪個工序完成就可以請款">
+          <option value="" ${!p.trigger_stage ? 'selected' : ''}>手動判斷</option>
+          <option value="__start__" ${p.trigger_stage === '__start__' ? 'selected' : ''}>到開工日</option>
+          ${stageNames.map(n => `<option value="${esc(n)}" ${p.trigger_stage === n ? 'selected' : ''}>${esc(n)} 完成</option>`).join('')}
+          ${p.trigger_stage && p.trigger_stage !== '__start__' && !stageNames.includes(p.trigger_stage) ? `<option value="${esc(p.trigger_stage)}" selected>${esc(p.trigger_stage)}（工序已不存在）</option>` : ''}
+        </select></div>
+        <div class="c-amt"><input type="number" data-pf="amount" data-fk="p-${p.id}-amt" value="${p.amount}" inputmode="numeric" aria-label="金額"></div>
+        <label class="ck"><input type="checkbox" data-pf="claim_ready" ${p.claim_ready ? 'checked' : ''}> 可請款</label>
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+          <label class="ck"><input type="checkbox" data-pf="received" ${p.received ? 'checked' : ''}> 已收</label>
+          ${p.received ? `<input type="date" data-pf="received_date" value="${esc(p.received_date)}" style="width:auto">` : ''}
+          <span class="chip ${p.received ? 'got' : p.claimable ? 'can' : 'wait'}">${p.received ? '已收款' : p.claimable ? '可請款！' : '未到'}</span>
+        </div>
+      </div>`).join('')}</div>
+    <div class="pay-foot">合約總價 ${money(s.contract_amount)} ｜ 各期合計 ${money(total)} ｜ 已收 ${money(received)} ｜ 未收 ${money(total - received)}</div>
+  </section>
+
+  <section class="sec">
+    <div class="sec-title"><h2>📝 異常／備註紀錄</h2></div>
+    <div class="note-form">
+      <select id="note-kind">${state.info.note_kinds.map(k => `<option>${k}</option>`).join('')}</select>
+      <textarea id="note-text" placeholder="例如：客戶要求追加間接照明，木工多 2 天"></textarea>
+      <button class="btn primary" type="button" id="btn-add-note">送出</button>
+    </div>
+    ${notes.map(n => `<div class="note" data-note="${n.id}"><span class="k ${n.kind === '異常' ? 'bad' : ''}">${esc(n.kind)}</span>
+      <div class="body">${esc(n.content)}<div class="ts">${esc(n.ts)} · ${esc(n.author)}</div></div>
+      <button type="button" class="btn icon small danger" data-del-note aria-label="刪除">🗑</button></div>`).join('') || '<div class="hint">還沒有紀錄</div>'}
+  </section>
+
+  <section class="sec">
+    <div class="sec-title"><h2>🕘 修改紀錄</h2><span class="hint">最近 80 筆</span></div>
+    <div class="logs">${logs.map(l => `<div class="log"><span class="ts">${esc(l.ts)}</span><b>${esc(l.editor)}</b>${esc(l.action)}${l.detail ? `<div class="hint">${esc(l.detail)}</div>` : ''}</div>`).join('') || '<div class="hint">沒有紀錄</div>'}</div>
+  </section>
+
+  <section class="sec danger-zone">
+    <div class="sec-title"><h2>結案／刪除</h2></div>
+    <div class="actions" style="margin-top:0">
+      ${s.closed ? '<button class="btn" type="button" id="btn-reopen">↺ 重新開啟這個工地</button>'
+                 : '<button class="btn" type="button" id="btn-close">✔ 結案（從首頁移除，資料保留）</button>'}
+      <button class="btn danger" type="button" id="btn-delete">刪除工地（無法復原）</button>
+    </div>
+  </section>`;
+}
+
+// ── 事件 ──
+function bind() {
+  $('#site-list').addEventListener('click', e => {
+    const li = e.target.closest('li[data-id]');
+    if (li) openSite(+li.dataset.id).then(() => window.innerWidth < 760 || window.scrollTo(0, 0));
+  });
+  $('#site-select').addEventListener('change', e => e.target.value && openSite(+e.target.value));
+  $('#show-closed').addEventListener('change', renderSiteList);
+  $('#btn-new').addEventListener('click', renderNew);
+  $('#login-form').addEventListener('submit', doLogin);
+  $('#pin').addEventListener('input', e => { e.target.value = e.target.value.replace(/\D/g, ''); });
+  $('#btn-settings').addEventListener('click', renderSettings);
+  $('#btn-warn-go').addEventListener('click', renderSettings);
+  $('#btn-logout').addEventListener('click', async () => {
+    try { await api('POST', '/api/logout', {}); } catch (e) { /* 反正要登出 */ }
+    location.href = '/';
+  });
+  $('#editor').addEventListener('change', e => {
+    try { localStorage.setItem('editor', e.target.value); } catch (err) { /* 無痕模式 */ }
+    $('.editor').classList.remove('need');
+  });
+
+  const D = $('#detail');
+
+  D.addEventListener('click', async e => {
+    const t = e.target;
+    try {
+      // 狀態燈
+      if (t.closest('.lights button')) {
+        t.closest('.lights').querySelectorAll('button').forEach(b => b.classList.toggle('on', b === t.closest('button')));
+        if (!state.creating) {
+          await write('PUT', `/api/sites/${state.current}`, { manual_light: t.closest('button').dataset.light });
+          await reload();
+        }
+        return;
+      }
+      if (t.id === 'btn-save-site') {
+        const body = readSiteForm();
+        if (!body.name.trim()) return toast('案名一定要填', true);
+        if (state.creating) {
+          const r = await write('POST', '/api/sites', body, '已建立工地');
+          await loadSites();
+          await openSite(r.id);
+        } else {
+          await write('PUT', `/api/sites/${state.current}`, body);
+          await reload();
+        }
+        return;
+      }
+      if (t.id === 'btn-save-pin') {
+        const o = $('#pin-old').value, n = $('#pin-new').value, n2 = $('#pin-new2').value;
+        if (!/^\d{4}$/.test(n)) return toast('新密碼要是 4 位數字', true);
+        if (n !== n2) return toast('兩次輸入的新密碼不一樣', true);
+        await write('POST', '/api/settings/pin', { old_pin: o, new_pin: n }, '密碼已更新');
+        $('#pin-warn').hidden = true;
+        $('#pin-form').reset();
+        return;
+      }
+      if (t.id === 'btn-cancel') {
+        state.creating = false;
+        $('#detail').innerHTML = '<div class="placeholder">← 從左邊選一個工地，或按「新增工地」</div>';
+        return;
+      }
+      const stageEl = t.closest('[data-stage]');
+      if (stageEl) {
+        const sid = stageEl.dataset.stage;
+        if (t.closest('[data-done]')) {
+          await write('POST', `/api/stages/${sid}/done`, {}, '已完成，下一個工序開始！');
+          return reload();
+        }
+        if (t.closest('.seg button')) {
+          await write('PUT', `/api/stages/${sid}`, { status: t.closest('button').dataset.v });
+          return reload();
+        }
+        if (t.closest('[data-move]')) {
+          await write('POST', `/api/stages/${sid}/move`, { dir: +t.closest('[data-move]').dataset.move }, '順序已調整');
+          return reload();
+        }
+        if (t.closest('[data-del-stage]')) {
+          const nm = stageEl.querySelector('[data-sf=name]').value;
+          if (!confirm(`確定要刪除工序「${nm}」嗎？`)) return;
+          await write('DELETE', `/api/stages/${sid}`, {}, '已刪除');
+          return reload();
+        }
+      }
+      if (t.id === 'btn-add-stage') {
+        const name = $('#new-stage').value.trim();
+        if (!name) return toast('請輸入工序名稱', true);
+        await write('POST', `/api/sites/${state.current}/stages`, { name }, '已新增，可用 ▲▼ 調整順序');
+        return reload();
+      }
+      if (t.id === 'btn-add-mat') {
+        const item = $('#new-mat').value.trim();
+        if (!item) return toast('請輸入選材項目', true);
+        await write('POST', `/api/sites/${state.current}/materials`, { item, due_date: $('#new-mat-due').value }, '已新增');
+        return reload();
+      }
+      if (t.closest('[data-del-mat]')) {
+        if (!confirm('確定刪除這個選材待辦？')) return;
+        await write('DELETE', `/api/materials/${t.closest('[data-mat]').dataset.mat}`, {}, '已刪除');
+        return reload();
+      }
+      if (t.id === 'btn-recalc') {
+        if (!confirm('要用合約總價 × 各期比例，重新計算每期金額嗎？')) return;
+        await write('POST', `/api/sites/${state.current}/payments/recalc`, {}, '金額已重算');
+        return reload();
+      }
+      if (t.id === 'btn-add-note') {
+        const content = $('#note-text').value.trim();
+        if (!content) return toast('請輸入內容', true);
+        await write('POST', `/api/sites/${state.current}/notes`, { kind: $('#note-kind').value, content }, '已記錄');
+        return reload();
+      }
+      if (t.closest('[data-del-note]')) {
+        if (!confirm('確定刪除這筆紀錄？')) return;
+        await write('DELETE', `/api/notes/${t.closest('[data-note]').dataset.note}`, {}, '已刪除');
+        return reload();
+      }
+      if (t.id === 'btn-close' || t.id === 'btn-reopen') {
+        const closing = t.id === 'btn-close';
+        if (closing && !confirm('確定結案？結案後首頁不再顯示，資料會保留，可隨時重新開啟。')) return;
+        await write('POST', `/api/sites/${state.current}/close`, { closed: closing ? 1 : 0 }, closing ? '已結案' : '已重新開啟');
+        return reload();
+      }
+      if (t.id === 'btn-delete') {
+        const name = state.detail.site.name;
+        const typed = prompt(`刪除後無法復原（修改紀錄會保留）。\n如果確定要刪除，請輸入完整案名：\n${name}`);
+        if (typed === null) return;
+        await write('POST', `/api/sites/${state.current}/delete`, { confirm_name: typed.trim() }, '已刪除');
+        state.current = null;
+        $('#detail').innerHTML = '<div class="placeholder">工地已刪除</div>';
+        return loadSites();
+      }
+    } catch (err) { /* 錯誤訊息已經用 toast 顯示 */ }
+  });
+
+  // 欄位改完就自動存
+  D.addEventListener('change', async e => {
+    const t = e.target;
+    const val = t.type === 'checkbox' ? (t.checked ? 1 : 0) : t.value;
+    try {
+      if (t.dataset.sf) {
+        const id = t.closest('[data-stage]').dataset.stage;
+        if (t.dataset.sf === 'name' && !val.trim()) return toast('工序名稱不能空白', true);
+        await write('PUT', `/api/stages/${id}`, { [t.dataset.sf]: val });
+        return reload();
+      }
+      if (t.dataset.mf) {
+        await write('PUT', `/api/materials/${t.closest('[data-mat]').dataset.mat}`, { [t.dataset.mf]: val });
+        return reload();
+      }
+      if (t.dataset.pf) {
+        await write('PUT', `/api/payments/${t.closest('[data-pay]').dataset.pay}`, { [t.dataset.pf]: val });
+        return reload();
+      }
+    } catch (err) {
+      reload(); // 失敗就把畫面還原成資料庫裡的值
+    }
+  });
+}
+
+async function init() {
+  bind();
+  let auth = await api('GET', '/api/auth');
+  if (!auth.ok) {
+    onAuthNeeded();
+    if (auth.locked) $('#login-msg').textContent = `密碼錯太多次，已鎖定，請 ${Math.floor(auth.locked / 60) + 1} 分鐘後再試`;
+    auth = await waitLogin();
+  }
+  $('#pin-warn').hidden = !auth.pin_default;
+  state.info = await api('GET', '/api/info');
+  const sel = $('#editor');
+  sel.innerHTML += state.info.editors.map(e => `<option>${esc(e)}</option>`).join('');
+  try { const saved = localStorage.getItem('editor'); if (saved && state.info.editors.includes(saved)) sel.value = saved; } catch (e) { /* 無痕模式 */ }
+  await loadSites();
+  if (auth.pin_default || location.hash === '#settings') return renderSettings(); // 第一次打開：提醒先改密碼
+  const hashId = +location.hash.slice(1);
+  const first = state.sites.find(s => s.id === hashId) || (window.innerWidth >= 760 && state.sites.find(s => !s.closed));
+  if (first) await openSite(first.id);
+}
+
+init().catch(e => toast('載入失敗：' + e.message, true));

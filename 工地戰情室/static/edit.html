@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>編輯工地｜工地戰情室</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/edit.css">
+</head>
+<body>
+<header class="top">
+  <a class="home" href="/">← 戰情室首頁</a>
+  <h1>編輯工地資料</h1>
+  <label class="editor">修改人
+    <select id="editor"><option value="">請選擇</option></select>
+  </label>
+  <button class="btn small" id="btn-settings" type="button">⚙ 設定</button>
+  <button class="btn small" id="btn-logout" type="button">登出</button>
+</header>
+<div class="pin-warn" id="pin-warn" hidden>
+  ⚠ 編輯頁密碼還是預設的 <b>0000</b>，任何人都猜得到。<button class="btn small primary" type="button" id="btn-warn-go">現在去改密碼</button>
+</div>
+
+<!-- 密碼畫面：沒登入時蓋住整頁 -->
+<div class="login" id="login" hidden>
+  <form class="login-box" id="login-form" autocomplete="off">
+    <div class="login-brand">貝克</div>
+    <h2>工地戰情室｜編輯頁</h2>
+    <p class="hint">請輸入 4 位數共用密碼</p>
+    <input id="pin" class="pin" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="4" autocomplete="off" aria-label="4 位數密碼">
+    <button class="btn primary block" type="submit" id="btn-login">進入編輯頁</button>
+    <div class="login-msg" id="login-msg"></div>
+    <a class="hint" href="/">← 回大螢幕（不用密碼）</a>
+  </form>
+</div>
+
+<div class="layout">
+  <aside class="side">
+    <button class="btn primary block" id="btn-new" type="button">＋ 新增工地</button>
+    <label class="chk"><input type="checkbox" id="show-closed"> 顯示已結案</label>
+    <select id="site-select" class="site-select" aria-label="選擇工地"></select>
+    <ul id="site-list" class="site-list"></ul>
+    <div class="export">
+      <h3>匯出 Excel（CSV）</h3>
+      <a class="btn block" href="/export/all.zip">⬇ 全部資料（壓縮檔）</a>
+      <div class="export-links">
+        <a href="/export/sites.csv">工地總表</a>
+        <a href="/export/stages.csv">工序</a>
+        <a href="/export/materials.csv">客戶選材</a>
+        <a href="/export/payments.csv">收款</a>
+        <a href="/export/notes.csv">異常備註</a>
+        <a href="/export/logs.csv">修改紀錄</a>
+      </div>
+    </div>
+  </aside>
+  <main id="detail" class="detail">
+    <div class="placeholder">← 從左邊選一個工地，或按「新增工地」</div>
+  </main>
+</div>
+
+<div id="toast" class="toast"></div>
+<datalist id="crew-list"></datalist>
+
+<script src="/common.js"></script>
+<script src="/edit.js"></script>
+</body>
+</html>
