@@ -34,6 +34,11 @@ async function api(method, url, body) {
   const res = await fetch(url, opt);
   let data = {};
   try { data = await res.json(); } catch (e) { /* ignore */ }
-  if (!res.ok) throw new Error(data.error || `連線錯誤（${res.status}）`);
+  if (!res.ok) {
+    const err = new Error(data.error || `連線錯誤（${res.status}）`);
+    err.status = res.status; // 401 = 還沒輸入編輯頁密碼或已過期
+    if (res.status === 401 && typeof onAuthNeeded === 'function') onAuthNeeded();
+    throw err;
+  }
   return data;
 }

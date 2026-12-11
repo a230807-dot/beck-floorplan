@@ -34,6 +34,66 @@ async function write(method, url, body = {}, okMsg = '已儲存') {
   }
 }
 
+// ── 密碼 ──
+let loginWaiters = [];
+
+// common.js 的 api() 遇到 401 會呼叫這裡：把密碼畫面蓋上來
+function onAuthNeeded() {
+  if (!$('#login').hidden) return;
+  $('#login').hidden = false;
+  $('#login-msg').textContent = state.info ? '登入已過期，請重新輸入密碼' : '';
+  setTimeout(() => $('#pin').focus(), 50);
+}
+
+function waitLogin() {
+  return new Promise(res => loginWaiters.push(res));
+}
+
+async function doLogin(e) {
+  e.preventDefault();
+  const pin = $('#pin').value.trim();
+  if (!/^\d{4}$/.test(pin)) { $('#login-msg').textContent = '請輸入 4 位數字'; return; }
+  $('#btn-login').disabled = true;
+  try {
+    const r = await api('POST', '/api/login', { pin });
+    $('#pin').value = '';
+    $('#login-msg').textContent = '';
+    $('#login').hidden = true;
+    $('#pin-warn').hidden = !r.pin_default;
+    loginWaiters.forEach(f => f(r)); loginWaiters = [];
+    if (!$('#editor').value) { // 輸入密碼後接著選「修改人」
+      const lab = $('.editor');
+      lab.classList.remove('need'); void lab.offsetWidth; lab.classList.add('need');
+      $('#editor').focus();
+    }
+  } catch (err) {
+    $('#pin').value = '';
+    $('#login-msg').textContent = err.message;
+    $('#pin').focus();
+  } finally {
+    $('#btn-login').disabled = false;
+  }
+}
+
+function renderSettings() {
+  state.current = null;
+  state.creating = false;
+  renderSiteList();
+  $('#detail').innerHTML = `
+  <section class="sec">
+    <div class="sec-title"><h2>⚙ 設定｜編輯頁密碼</h2></div>
+    <p class="hint">全公司共用一組 4 位數密碼。大螢幕不用密碼，只能看；編輯頁要先輸入密碼。<br>
+      連續輸入錯 5 次會鎖 10 分鐘。改密碼後，其他已登入的手機/電腦要用新密碼重新登入。</p>
+    <form class="pin-form" id="pin-form" autocomplete="off">
+      <label>目前密碼<input id="pin-old" type="password" inputmode="numeric" maxlength="4" autocomplete="off"></label>
+      <label>新密碼（4 位數字）<input id="pin-new" type="password" inputmode="numeric" maxlength="4" autocomplete="off"></label>
+      <label>再輸入一次新密碼<input id="pin-new2" type="password" inputmode="numeric" maxlength="4" autocomplete="off"></label>
+    </form>
+    <div class="actions"><button class="btn primary" type="button" id="btn-save-pin">💾 儲存新密碼</button></div>
+  </section>`;
+  history.replaceState(null, '', '/edit#settings');
+}
+
 // ── 載入 ──
 async function loadSites() {
   const d = await api('GET', '/api/sites');
@@ -238,6 +298,14 @@ function bind() {
   $('#site-select').addEventListener('change', e => e.target.value && openSite(+e.target.value));
   $('#show-closed').addEventListener('change', renderSiteList);
   $('#btn-new').addEventListener('click', renderNew);
+  $('#login-form').addEventListener('submit', doLogin);
+  $('#pin').addEventListener('input', e => { e.target.value = e.target.value.replace(/\D/g, ''); });
+  $('#btn-settings').addEventListener('click', renderSettings);
+  $('#btn-warn-go').addEventListener('click', renderSettings);
+  $('#btn-logout').addEventListener('click', async () => {
+    try { await api('POST', '/api/logout', {}); } catch (e) { /* 反正要登出 */ }
+    location.href = '/';
+  });
   $('#editor').addEventListener('change', e => {
     try { localStorage.setItem('editor', e.target.value); } catch (err) { /* 無痕模式 */ }
     $('.editor').classList.remove('need');
@@ -268,6 +336,15 @@ function bind() {
           await write('PUT', `/api/sites/${state.current}`, body);
           await reload();
         }
+        return;
+      }
+      if (t.id === 'btn-save-pin') {
+        const o = $('#pin-old').value, n = $('#pin-new').value, n2 = $('#pin-new2').value;
+        if (!/^\d{4}$/.test(n)) return toast('新密碼要是 4 位數字', true);
+        if (n !== n2) return toast('兩次輸入的新密碼不一樣', true);
+        await write('POST', '/api/settings/pin', { old_pin: o, new_pin: n }, '密碼已更新');
+        $('#pin-warn').hidden = true;
+        $('#pin-form').reset();
         return;
       }
       if (t.id === 'btn-cancel') {
@@ -374,12 +451,20 @@ function bind() {
 }
 
 async function init() {
+  bind();
+  let auth = await api('GET', '/api/auth');
+  if (!auth.ok) {
+    onAuthNeeded();
+    if (auth.locked) $('#login-msg').textContent = `密碼錯太多次，已鎖定，請 ${Math.floor(auth.locked / 60) + 1} 分鐘後再試`;
+    auth = await waitLogin();
+  }
+  $('#pin-warn').hidden = !auth.pin_default;
   state.info = await api('GET', '/api/info');
   const sel = $('#editor');
   sel.innerHTML += state.info.editors.map(e => `<option>${esc(e)}</option>`).join('');
   try { const saved = localStorage.getItem('editor'); if (saved && state.info.editors.includes(saved)) sel.value = saved; } catch (e) { /* 無痕模式 */ }
-  bind();
   await loadSites();
+  if (auth.pin_default || location.hash === '#settings') return renderSettings(); // 第一次打開：提醒先改密碼
   const hashId = +location.hash.slice(1);
   const first = state.sites.find(s => s.id === hashId) || (window.innerWidth >= 760 && state.sites.find(s => !s.closed));
   if (first) await openSite(first.id);

@@ -13,33 +13,44 @@
     <span class="brand-mark">貝克</span>
     <h1>工地戰情室</h1>
   </div>
-  <div class="clock">
-    <div id="clock-time">--:--</div>
-    <div id="clock-date"></div>
-  </div>
   <div class="top-right">
     <div class="sync" id="sync"><span class="sync-dot"></span><span id="sync-text">載入中…</span></div>
-    <div class="url" id="url"></div>
-    <a class="btn" href="/edit">✏️ 編輯資料</a>
+    <div class="url" id="url" hidden></div>
+    <div class="pager" role="tablist" aria-label="切換頁面">
+      <button type="button" class="pg on" data-page="0">① 工地總覽</button>
+      <button type="button" class="pg" data-page="1">② 工班排程</button>
+    </div>
+    <button class="btn" id="btn-hold" type="button" title="按一下停在目前這頁，不自動切換">⏸ 停在這頁</button>
+    <a class="btn" href="/edit">✏️ 編輯</a>
     <button class="btn" id="btn-fs" type="button">⛶ 全螢幕</button>
   </div>
+  <div class="rotate-bar" id="rotate-bar"><i></i></div>
 </header>
 
-<section class="alerts" id="alerts" aria-label="警示欄"></section>
-
-<section class="summary" id="summary"></section>
-
-<main class="cards" id="cards"></main>
-
-<section class="gantt-wrap">
-  <div class="sec-head">
-    <h2>工班排程 <small>未來 4 週</small></h2>
-    <div class="legend"><span class="lg lg-ok"></span>已排 <span class="lg lg-bad"></span>撞期（同工班同時排兩個工地）<span class="lg lg-today"></span>今天</div>
+<!-- 第一頁：工地總覽 -->
+<section class="page on" id="page-0" aria-label="工地總覽">
+  <div class="summary" id="summary">
+    <div class="sum-clock"><div id="clock-time">--:--</div><div id="clock-date"></div></div>
   </div>
-  <div class="gantt" id="gantt"></div>
+  <div class="p1">
+    <main class="cards" id="cards"></main>
+    <aside class="col" id="col-upcoming"></aside>
+    <aside class="col" id="col-mats"></aside>
+  </div>
 </section>
 
-<footer class="foot">每 15 秒自動更新 · 資料來源：公司內網 · <span id="gen"></span></footer>
+<!-- 第二頁：未來 4 週工班排程 -->
+<section class="page" id="page-1" aria-label="工班排程">
+  <div class="gantt-wrap">
+    <div class="sec-head">
+      <h2>工班排程 <small>未來 4 週</small></h2>
+      <div class="legend"><span class="lg lg-ok"></span>已排 <span class="lg lg-bad"></span>撞期（同工班同時排兩個工地）<span class="lg lg-today"></span>今天</div>
+    </div>
+    <div class="gantt" id="gantt"></div>
+  </div>
+</section>
+
+<footer class="foot">每 60 秒自動更新 · 兩頁每 20 秒輪流 · 資料來源：公司內網 · <span id="gen"></span></footer>
 
 <script src="/common.js"></script>
 <script src="/dashboard.js"></script>

@@ -1,103 +1,87 @@
-// 戰略總覽：每 15 秒自動抓最新資料
-const REFRESH_MS = 15000;
+// 大螢幕：每 60 秒抓最新資料；第一頁（工地總覽）和第二頁（工班排程）每 20 秒輪流
+// ※ 大螢幕不顯示任何金額、客戶電話與地址（伺服器端也不會送這些資料過來）
+const REFRESH_MS = 60000;
+const ROTATE_MS = 20000;
 const SITE_COLORS = ['#3b82f6', '#8b5cf6', '#14b8a6', '#ec4899', '#f59e0b', '#06b6d4', '#84cc16', '#a855f7', '#0ea5e9', '#f43f5e'];
 let lastOk = null;
 
 function tickClock() {
   const d = new Date();
   const p = n => String(n).padStart(2, '0');
-  document.getElementById('clock-time').textContent = `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+  document.getElementById('clock-time').textContent = `${p(d.getHours())}:${p(d.getMinutes())}`;
   document.getElementById('clock-date').textContent = `${d.getFullYear()}/${d.getMonth() + 1}/${d.getDate()}（${WD[d.getDay()]}）`;
 }
 
-function listBox(cls, title, items, renderItem, emptyText, hot) {
-  const max = 6;
-  const shown = items.slice(0, max).map(renderItem).join('');
-  const more = items.length > max ? `<div class="more">…還有 ${items.length - max} 項</div>` : '';
-  return `<div class="al ${cls}${hot && items.length ? ' hot' : ''}">
-    <h3><span>${title}</span><span class="cnt">${items.length}</span></h3>
-    ${items.length ? `<ul>${shown}</ul>${more}` : `<div class="none">${emptyText}</div>`}
-  </div>`;
+// ── 最上面摘要條 ──
+function renderSummary(s) {
+  const el = document.getElementById('summary');
+  el.querySelectorAll('.sum').forEach(x => x.remove());
+  const item = (label, n, unit, cls) =>
+    `<div class="sum ${cls || ''}"><span>${label}</span><b>${n}</b><small>${unit}</small></div>`;
+  el.insertAdjacentHTML('beforeend',
+    item('施工中', s.active, '案') +
+    item('未來 7 天進場', s.upcoming_7d, '次', 'blue') +
+    item('選材逾期', s.mat_overdue, '項', s.mat_overdue ? 'bad' : '') +
+    `<div class="sum sum-mini">${s.delayed ? `<span class="t-red">⛔ 延誤工序 ${s.delayed}</span>` : ''}${s.conflicts ? `<span class="t-orange">⚠ 工班撞期 ${s.conflicts}</span>` : ''}</div>`);
 }
 
-function renderAlerts(a) {
-  const html = [
-    listBox('al-upcoming', '🚚 3 天內進場', a.upcoming, x => `<li>
-        <span class="tag ${x.missed ? 't-red' : 't-blue'}">${x.missed ? `應進場 ${-x.days} 天未開始` : relDays(x.days)}</span>
-        <b>${esc(x.stage)}</b> ${x.crew ? `· ${esc(x.crew)}` : ''}<br><span class="site">${esc(x.site)} · ${fmtD(x.date)}</span></li>`,
-      '近 3 天沒有工班進場'),
-    listBox('al-materials', '🎨 7 天內選材到期', a.materials, x => `<li>
-        <span class="tag ${x.days < 0 ? 't-red' : x.days <= 3 ? 't-yellow' : ''}">${x.days < 0 ? `逾期 ${-x.days} 天` : relDays(x.days)}</span>
-        <b>${esc(x.item)}</b><br><span class="site">${esc(x.site)} · ${fmtD(x.date)} 截止</span></li>`,
-      '沒有快到期的選材'),
-    listBox('al-delayed', '⛔ 已延誤工序', a.delayed, x => `<li>
-        <span class="tag t-red">延誤 ${x.days} 天</span>
-        <b>${esc(x.stage)}</b> ${x.crew ? `· ${esc(x.crew)}` : ''}<br><span class="site">${esc(x.site)} · 原訂 ${fmtD(x.date)} 完成</span></li>`,
-      '目前沒有延誤 👍', true),
-    listBox('al-payments', '💰 可請款未收', a.payments, x => `<li>
-        <span class="tag t-green">${money(x.amount)}</span>
-        <b>第 ${x.seq} 期 ${x.pct}%</b><br><span class="site">${esc(x.site)} · ${esc(x.trigger)}</span></li>`,
-      '沒有待收款項'),
-    listBox('al-conflicts', '⚠ 工班撞期', a.conflicts, x => `<li>
-        <span class="tag t-red">${fmtD(x.from)}${x.to !== x.from ? '–' + fmtD(x.to) : ''}</span>
-        <b>${esc(x.crew)}</b><br><span class="site">${esc(x.a)}<br>${esc(x.b)}</span></li>`,
-      '沒有工班撞期', true),
-  ];
-  document.getElementById('alerts').innerHTML = html.join('');
-}
-
-function renderSummary(cards) {
-  const c = { green: 0, yellow: 0, red: 0 };
-  cards.forEach(x => c[x.light]++);
-  document.getElementById('summary').innerHTML = `
-    <span>進行中工地 <b>${cards.length}</b> 個</span>
-    <span><i class="dot red"></i>延誤 <b>${c.red}</b></span>
-    <span><i class="dot yellow"></i>注意 <b>${c.yellow}</b></span>
-    <span><i class="dot green"></i>正常 <b>${c.green}</b></span>`;
-}
-
+// ── 工地卡片 ──
 function renderCards(cards) {
   const el = document.getElementById('cards');
   if (!cards.length) {
-    el.innerHTML = '<div class="empty">目前沒有進行中的工地。到「編輯資料」新增一個吧！</div>';
+    el.innerHTML = '<div class="empty">目前沒有進行中的工地。到「編輯」新增一個吧！</div>';
     return;
   }
   el.innerHTML = cards.map(c => {
     const cur = c.current.length
-      ? c.current.map(s => `${esc(s.name)}${s.crew ? `<small style="color:var(--muted)">（${esc(s.crew)}）</small>` : ''}`).join('、')
+      ? c.current.map(s => `${esc(s.name)}${s.crew ? `<small>（${esc(s.crew)}）</small>` : ''}`).join('、')
       : (c.done === c.total && c.total ? '全部完成' : '尚未開工');
     const nx = c.next
-      ? `<b>${esc(c.next.name)}</b> · ${fmtD(c.next.plan_start)} 進場${c.next.days !== null ? `（${relDays(c.next.days)}）` : ''}`
-      : '<span style="color:var(--muted)">無</span>';
-    let mat = '<span style="color:var(--muted)">無待決定選材</span>';
-    if (c.nearest_mat) {
-      const m = c.nearest_mat;
-      const cls = m.days === null ? '' : m.days < 0 ? 't-red' : m.days <= 3 ? 't-yellow' : '';
-      mat = `${esc(m.item)} · <span class="${cls}">${m.due_date ? fmtD(m.due_date) + ' 截止' : '未定截止日'}${m.days !== null ? `（${m.days < 0 ? '逾期 ' + (-m.days) + ' 天' : relDays(m.days)}）` : ''}</span>`;
-    }
-    const reasons = c.reasons.length ? `<div class="reasons">${c.reasons.slice(0, 4).map(r => `<div>${esc(r)}</div>`).join('')}${c.reasons.length > 4 ? `<div>…等 ${c.reasons.length} 項</div>` : ''}</div>` : '';
-    const issue = c.last_issue ? `<div class="issue">📝 ${esc(c.last_issue.content)} <small>— ${esc(c.last_issue.author)} ${esc(c.last_issue.ts.slice(5))}</small></div>` : '';
-    return `<article class="card ${c.light}">
+      ? `<b>${esc(c.next.name)}</b><span class="nx-date">${fmtD(c.next.plan_start)} 進場${c.next.days !== null ? `（${relDays(c.next.days)}）` : ''}</span>`
+      : '<span class="muted">無</span>';
+    const reasons = c.reasons.length
+      ? `<div class="reasons">${c.reasons.slice(0, 2).map(r => `<div>${esc(r)}</div>`).join('')}${c.reasons.length > 2 ? `<div class="more">…等 ${c.reasons.length} 項</div>` : ''}</div>` : '';
+    const stale = c.stale_days ? ' stale' : '';
+    return `<article class="card ${c.light}${stale}">
+      ${c.stale_days ? `<span class="stale-tag">${c.stale_days} 天沒更新</span>` : ''}
       <div class="card-head">
         <span class="light ${c.light}" title="${LIGHT_TEXT[c.light]}"></span>
-        <div>
+        <div class="card-title">
           <h2>${esc(c.name)}</h2>
-          <div class="sub">${esc(c.client)} · 工務 ${esc(c.engineer || '—')} · 業務 ${esc(c.sales || '—')} · 完工 ${fmtD(c.end_date)}</div>
+          <div class="sub">工務 ${esc(c.engineer || '—')}</div>
         </div>
         <span class="badge ${c.light}">${LIGHT_TEXT[c.light]}${c.manual_light ? '<span class="manual">手動</span>' : ''}</span>
       </div>
-      <div class="prog">
-        <div class="prog-top"><span>整體進度 ${c.done}/${c.total} 項工序</span><b>${c.progress}%</b></div>
-        <div class="bar"><i style="width:${c.progress}%"></i></div>
-      </div>
       <dl class="rows">
         <dt>目前工種</dt><dd class="big">${cur}</dd>
-        <dt>下一個</dt><dd>${nx}</dd>
-        <dt>選材截止</dt><dd>${mat}</dd>
+        <dt>下一工種</dt><dd>${nx}</dd>
       </dl>
-      ${reasons}${issue}
+      <div class="prog">
+        <div class="prog-top"><span>已完成 ${c.done}/${c.total} 個工種</span><b>${c.progress}%</b></div>
+        <div class="bar"><i style="width:${c.progress}%"></i></div>
+      </div>
+      ${reasons}
     </article>`;
   }).join('');
+}
+
+// ── 右邊兩欄 ──
+function colBox(id, cls, title, items, renderItem, emptyText) {
+  document.getElementById(id).innerHTML = `<div class="al ${cls}">
+    <h3><span>${title}</span><span class="cnt">${items.length}</span></h3>
+    ${items.length ? `<ul>${items.map(renderItem).join('')}</ul>` : `<div class="none">${emptyText}</div>`}
+  </div>`;
+}
+
+function renderCols(a) {
+  colBox('col-upcoming', 'al-upcoming', '🚚 未來 7 天進場', a.upcoming, x => `<li class="${x.missed ? 'missed' : ''}">
+      <div class="li-top"><span class="date">${fmtD(x.date)}</span><span class="tag ${x.missed ? 't-red' : 't-blue'}">${x.missed ? `應進場 ${-x.days} 天未開始` : relDays(x.days)}</span></div>
+      <b>${esc(x.site)}</b><div class="site">${esc(x.stage)} · ${esc(x.crew || '工班未定')}</div></li>`,
+    '未來 7 天沒有工班進場');
+  colBox('col-mats', 'al-materials', '🎨 選材期限', a.materials, x => `<li class="${x.days < 0 ? 'overdue' : ''}">
+      <div class="li-top"><span class="date">${fmtD(x.date)} 截止</span><span class="tag ${x.days < 0 ? 't-red' : x.days <= 3 ? 't-yellow' : ''}">${x.days < 0 ? `逾期 ${-x.days} 天` : relDays(x.days)}</span></div>
+      <b>${esc(x.item)}</b><div class="site">${esc(x.site)}</div></li>`,
+    '7 天內沒有要決定的選材');
 }
 
 function renderGantt(g, siteOrder) {
@@ -148,28 +132,62 @@ function renderGantt(g, siteOrder) {
 }
 
 function renderUrl(urls) {
+  const el = document.getElementById('url');
   const lan = urls.lan && urls.lan.length ? urls.lan[0] : urls.local;
-  document.getElementById('url').innerHTML = `手機/其他電腦打開：<b>${esc(lan)}</b>`;
+  el.hidden = !lan;
+  if (lan) el.innerHTML = `手機/其他電腦：<b>${esc(lan)}</b>`;
 }
 
 async function refresh() {
   const sync = document.getElementById('sync');
   try {
     const data = await api('GET', '/api/dashboard');
-    renderAlerts(data.alerts);
-    renderSummary(data.cards);
+    renderSummary(data.summary);
     renderCards(data.cards);
+    renderCols(data.alerts);
     renderGantt(data.gantt, data.site_order);
     renderUrl(data.urls);
     lastOk = new Date();
     sync.classList.remove('bad');
-    document.getElementById('sync-text').textContent = `已更新 ${lastOk.toTimeString().slice(0, 8)}`;
+    document.getElementById('sync-text').textContent = `已更新 ${lastOk.toTimeString().slice(0, 5)}`;
     document.getElementById('gen').textContent = `資料時間 ${data.generated}`;
   } catch (e) {
     sync.classList.add('bad');
     document.getElementById('sync-text').textContent = `連線中斷，自動重試中…${lastOk ? '（最後更新 ' + lastOk.toTimeString().slice(0, 5) + '）' : ''}`;
   }
 }
+
+// ── 兩頁輪播 ──
+const rot = { page: 0, hold: false, timer: null };
+try { rot.hold = localStorage.getItem('hold') === '1'; } catch (e) { /* 無痕模式 */ }
+
+function showPage(n) {
+  rot.page = n;
+  document.querySelectorAll('.page').forEach((el, i) => el.classList.toggle('on', i === n));
+  document.querySelectorAll('.pg').forEach((el, i) => el.classList.toggle('on', i === n));
+  restartRotate();
+}
+
+function restartRotate() {
+  clearTimeout(rot.timer);
+  const bar = document.getElementById('rotate-bar');
+  bar.classList.remove('run');
+  document.getElementById('btn-hold').classList.toggle('on', rot.hold);
+  document.getElementById('btn-hold').textContent = rot.hold ? '▶ 恢復輪播' : '⏸ 停在這頁';
+  if (rot.hold) return;
+  void bar.offsetWidth; // 讓進度條動畫重新開始
+  bar.style.setProperty('--dur', ROTATE_MS + 'ms');
+  bar.classList.add('run');
+  rot.timer = setTimeout(() => showPage((rot.page + 1) % 2), ROTATE_MS);
+}
+
+document.querySelectorAll('.pg').forEach(b => b.addEventListener('click', () => showPage(+b.dataset.page)));
+document.getElementById('btn-hold').addEventListener('click', () => {
+  rot.hold = !rot.hold;
+  try { localStorage.setItem('hold', rot.hold ? '1' : '0'); } catch (e) { /* 無痕模式 */ }
+  restartRotate();
+});
+try { const p = new URLSearchParams(location.search).get('page'); if (p === '2') rot.page = 1; } catch (e) { /* 舊瀏覽器 */ }
 
 document.getElementById('btn-fs').addEventListener('click', () => {
   if (document.fullscreenElement) document.exitFullscreen();
@@ -183,5 +201,6 @@ tickClock();
 setInterval(tickClock, 1000);
 refresh();
 setInterval(refresh, REFRESH_MS);
+showPage(rot.page);
 // 從編輯頁切回來時立刻更新
 document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });

@@ -8,10 +8,13 @@
       python3 server.py --no-browser
 """
 import csv
+import hashlib
+import hmac
 import io
 import json
 import os
 import re
+import secrets
 import socket
 import sqlite3
 import sys
@@ -20,16 +23,28 @@ import time
 import webbrowser
 import zipfile
 from datetime import date, datetime, timedelta
+from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, quote, urlparse
 
 BASE = os.path.dirname(os.path.abspath(__file__))
-DATA_DIR = os.path.join(BASE, "data")
+# Mac 雙擊啟動：資料在 data/、備份在 backup/；Docker：由環境變數指到掛載的 /data
+DATA_DIR = os.environ.get("DATA_DIR") or os.path.join(BASE, "data")
 DB_PATH = os.path.join(DATA_DIR, "warroom.db")
-BACKUP_DIR = os.path.join(BASE, "backup")
+BACKUP_DIR = os.environ.get("BACKUP_DIR") or os.path.join(BASE, "backup")
 STATIC_DIR = os.path.join(BASE, "static")
 DEFAULT_PORT = int(os.environ.get("PORT", "8080"))
+PUBLIC_URL = os.environ.get("PUBLIC_URL", "").strip().rstrip("/")  # Docker 裡抓不到真正內網 IP，可手動指定
+IN_DOCKER = os.path.exists("/.dockerenv")
 BACKUP_KEEP_DAYS = 30
+BACKUP_HOUR = 3  # 每天 03:00 備份
+
+# 編輯頁共用密碼
+DEFAULT_PIN = "0000"
+PIN_MAX_FAIL = 5
+PIN_LOCK_MINUTES = 10
+SESSION_HOURS = 12
+STALE_DAYS = 3  # 超過幾天沒人更新，大螢幕卡片變灰
 
 EDITORS = ["權鵬", "許珀源", "安安", "丁楚祐"]
 DEFAULT_STAGES = ["保護工程", "拆除", "水電", "泥作", "木工", "油漆", "系統櫃", "燈具安裝", "清潔", "驗收"]
@@ -92,6 +107,9 @@ CREATE TABLE IF NOT EXISTS logs(
   ts TEXT NOT NULL, editor TEXT DEFAULT '', site_id INTEGER, site_name TEXT DEFAULT '',
   action TEXT DEFAULT '', detail TEXT DEFAULT ''
 );
+CREATE TABLE IF NOT EXISTS settings(
+  key TEXT PRIMARY KEY, value TEXT DEFAULT ''
+);
 CREATE INDEX IF NOT EXISTS idx_stages_site ON stages(site_id, seq);
 CREATE INDEX IF NOT EXISTS idx_logs_site ON logs(site_id, id);
 """
@@ -134,8 +152,55 @@ def init_db():
     with db() as conn:
         conn.executescript(SCHEMA)
         conn.execute("PRAGMA journal_mode = WAL")
+        if not get_setting(conn, "pin_hash"):  # 第一次：密碼預設 0000
+            set_pin(conn, DEFAULT_PIN, is_default=True)
         if new:  # 第一次啟動才放範例工地
             seed_samples(conn)
+
+
+# ───────────────────────── 密碼與登入 ─────────────────────────
+def get_setting(conn, key, default=""):
+    r = conn.execute("SELECT value FROM settings WHERE key=?", (key,)).fetchone()
+    return r["value"] if r else default
+
+
+def put_setting(conn, key, value):
+    conn.execute("INSERT INTO settings(key, value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                 (key, value))
+
+
+def hash_pin(pin, salt):
+    return hashlib.pbkdf2_hmac("sha256", pin.encode(), bytes.fromhex(salt), 200_000).hex()
+
+
+def set_pin(conn, pin, is_default=False):
+    salt = secrets.token_hex(16)
+    put_setting(conn, "pin_salt", salt)
+    put_setting(conn, "pin_hash", hash_pin(pin, salt))
+    put_setting(conn, "pin_default", "1" if is_default else "0")
+
+
+def check_pin(conn, pin):
+    salt, h = get_setting(conn, "pin_salt"), get_setting(conn, "pin_hash")
+    return bool(salt and h) and hmac.compare_digest(hash_pin(pin, salt), h)
+
+
+# 登入狀態放記憶體：程式重開大家要重新輸入密碼
+SESSIONS = {}  # token -> 到期時間 (time.time())
+AUTH = {"fails": 0, "lock_until": 0.0}  # 全公司共用一組密碼，所以錯誤次數也共用
+AUTH_LOCK = threading.Lock()
+
+
+def session_ok(token):
+    exp = SESSIONS.get(token or "")
+    if exp and exp > time.time():
+        return True
+    SESSIONS.pop(token or "", None)
+    return False
+
+
+def lock_left():
+    return max(0, int(AUTH["lock_until"] - time.time()))
 
 
 def add_log(conn, editor, site_id, action, detail=""):
@@ -168,7 +233,9 @@ def create_site(conn, f, stages=None):
 
 
 def seed_samples(conn):
-    """塞 3 個範例工地，日期以「今天」為基準，讓畫面看起來是活的。"""
+    """塞 4 個範例工地（3 住宅 + 1 商空），日期以「今天」為基準，讓畫面看起來是活的。
+    - 陳宅：超過 3 天沒人更新 → 大螢幕卡片變灰
+    - 林宅：選材「油漆色票」已逾期、木工延誤（紅燈）"""
     t = date.today()
 
     def d(n):
@@ -178,9 +245,13 @@ def seed_samples(conn):
         return {"name": name, "status": status, "crew": crew,
                 "plan_start": d(s) if s is not None else "", "plan_end": d(e) if e is not None else ""}
 
-    # 範例 A：泥作進行中，二期款（水電完成）可請款未收，浴室磁磚快到期
-    a = create_site(conn, {"name": "【範例】信義區 王公館", "client": "王先生", "phone": "0912-345-678",
-                           "address": "台北市信義區松仁路 100 號 8 樓", "sales": "權鵬", "engineer": "丁楚祐",
+    def mats(sid, rows):
+        for item, due, status in rows:
+            conn.execute("INSERT INTO materials(site_id, item, due_date, status) VALUES(?,?,?,?)", (sid, item, due, status))
+
+    # 範例 A（住宅）：泥作進行中，浴室磁磚 2 天內要決定
+    a = create_site(conn, {"name": "【範例】信義區 王公館", "client": "王先生", "phone": "0900-000-001",
+                           "address": "（範例地址）台北市信義區", "sales": "權鵬", "engineer": "丁楚祐",
                            "start_date": d(-24), "end_date": d(40), "contract_amount": 3200000}, [
         stg("保護工程", "完成", "貝克自家", -24, -23),
         stg("拆除", "完成", "大力拆除", -22, -19),
@@ -194,16 +265,15 @@ def seed_samples(conn):
         stg("驗收", "未開始", "", 38, 40),
     ])
     conn.execute("UPDATE payments SET received=1, received_date=? WHERE site_id=? AND seq=1", (d(-25), a))
-    for item, due, status in [("浴室磁磚花色", d(2), "待客戶決定"), ("木地板色號", d(6), "待客戶決定"),
-                              ("廚具檯面", d(-5), "已下單")]:
-        conn.execute("INSERT INTO materials(site_id, item, due_date, status) VALUES(?,?,?,?)", (a, item, due, status))
+    mats(a, [("浴室磁磚花色", d(2), "待客戶決定"), ("木地板色號", d(6), "待客戶決定"),
+             ("廚具檯面", d(-5), "已下單")])
     conn.execute("INSERT INTO notes(site_id, ts, author, kind, content) VALUES(?,?,?,?,?)",
-                 (a, (datetime.now() - timedelta(days=2)).strftime("%Y-%m-%d %H:%M"), "丁楚祐", "異常",
+                 (a, (datetime.now() - timedelta(days=1)).strftime("%Y-%m-%d %H:%M"), "丁楚祐", "異常",
                   "主臥窗邊牆面發現壁癌，已請泥作評估處理，可能多 1 天工期"))
 
-    # 範例 B：水電進行中（阿明水電），廚具待決定
-    b = create_site(conn, {"name": "【範例】大安區 陳宅", "client": "陳小姐", "phone": "0928-111-222",
-                           "address": "台北市大安區復興南路二段 50 號 3 樓", "sales": "許珀源", "engineer": "丁楚祐",
+    # 範例 B（住宅）：水電進行中（阿明水電），5 天沒人更新 → 卡片變灰
+    b = create_site(conn, {"name": "【範例】大安區 陳宅", "client": "陳小姐", "phone": "0900-000-002",
+                           "address": "（範例地址）台北市大安區", "sales": "許珀源", "engineer": "丁楚祐",
                            "start_date": d(-8), "end_date": d(55), "contract_amount": 2150000}, [
         stg("保護工程", "完成", "貝克自家", -8, -8),
         stg("拆除", "完成", "大力拆除", -7, -4),
@@ -217,13 +287,12 @@ def seed_samples(conn):
         stg("驗收", "未開始", "", 53, 55),
     ])
     conn.execute("UPDATE payments SET received=1, received_date=? WHERE site_id=? AND seq=1", (d(-9), b))
-    for item, due, status in [("廚具型號與顏色", d(5), "待客戶決定"), ("衛浴設備", d(12), "待客戶決定"),
-                              ("插座開關面板", d(-1), "已決定")]:
-        conn.execute("INSERT INTO materials(site_id, item, due_date, status) VALUES(?,?,?,?)", (b, item, due, status))
+    mats(b, [("廚具型號與顏色", d(5), "待客戶決定"), ("衛浴設備", d(12), "待客戶決定"),
+             ("插座開關面板", d(-1), "已決定")])
 
-    # 範例 C：木工延誤（紅燈），燈具安裝排了阿明水電 → 跟陳宅撞期
-    c = create_site(conn, {"name": "【範例】中山區 林宅 老屋翻新", "client": "林先生", "phone": "0955-888-999",
-                           "address": "台北市中山區民生東路一段 20 號 5 樓", "sales": "權鵬", "engineer": "許珀源",
+    # 範例 C（住宅）：木工延誤（紅燈）、油漆色票已逾期；燈具安裝排了阿明水電 → 跟陳宅撞期
+    c = create_site(conn, {"name": "【範例】中山區 林宅 老屋翻新", "client": "林先生", "phone": "0900-000-003",
+                           "address": "（範例地址）台北市中山區", "sales": "權鵬", "engineer": "許珀源",
                            "start_date": d(-45), "end_date": d(12), "contract_amount": 4500000}, [
         stg("保護工程", "完成", "貝克自家", -45, -45),
         stg("拆除", "完成", "大力拆除", -44, -40),
@@ -237,14 +306,36 @@ def seed_samples(conn):
         stg("驗收", "未開始", "", 11, 12),
     ])
     conn.execute("UPDATE payments SET received=1, received_date=? WHERE site_id=? AND seq IN (1,2)", (d(-30), c))
-    for item, due, status in [("全室燈具款式", d(1), "待客戶決定"), ("油漆色票", d(-1), "待客戶決定"),
-                              ("系統櫃門板", d(-10), "已下單")]:
-        conn.execute("INSERT INTO materials(site_id, item, due_date, status) VALUES(?,?,?,?)", (c, item, due, status))
+    mats(c, [("全室燈具款式", d(1), "待客戶決定"), ("油漆色票", d(-2), "待客戶決定"),
+             ("系統櫃門板", d(-10), "已下單")])
     conn.execute("INSERT INTO notes(site_id, ts, author, kind, content) VALUES(?,?,?,?,?)",
                  (c, (datetime.now() - timedelta(hours=5)).strftime("%Y-%m-%d %H:%M"), "許珀源", "異常",
                   "木工天花板因客戶追加間接照明，進度落後約 3 天"))
-    for sid in (a, b, c):
+
+    # 範例 D（商空）：咖啡廳店面，拆除進行中，水電 3 天後進場
+    e = create_site(conn, {"name": "【範例】內湖 咖啡廳店面", "client": "黃老闆", "phone": "0900-000-004",
+                           "address": "（範例地址）台北市內湖區", "sales": "安安", "engineer": "許珀源",
+                           "start_date": d(-3), "end_date": d(35), "contract_amount": 1800000}, [
+        stg("保護工程", "完成", "貝克自家", -3, -3),
+        stg("拆除", "進行中", "大力拆除", -2, 2),
+        stg("水電", "未開始", "大成水電", 3, 9),
+        stg("空調", "未開始", "冷氣王空調", 6, 8),
+        stg("輕隔間", "未開始", "宏達木作", 10, 13),
+        stg("木工", "未開始", "宏達木作", 14, 21),
+        stg("油漆", "未開始", "美家油漆", 22, 26),
+        stg("招牌", "未開始", "亮點招牌", 27, 28),
+        stg("燈具安裝", "未開始", "大成水電", 29, 30),
+        stg("清潔", "未開始", "潔淨清潔", 32, 32),
+        stg("驗收", "未開始", "", 34, 35),
+    ])
+    conn.execute("UPDATE payments SET received=1, received_date=? WHERE site_id=? AND seq=1", (d(-4), e))
+    mats(e, [("吧台檯面石材", d(4), "待客戶決定"), ("招牌字體與燈色", d(15), "待客戶決定")])
+
+    for sid in (a, b, c, e):
         add_log(conn, "系統", sid, "建立範例工地", "")
+    # 陳宅模擬「5 天沒人更新」
+    conn.execute("UPDATE sites SET updated_at=? WHERE id=?",
+                 ((datetime.now() - timedelta(days=5)).strftime("%Y-%m-%d %H:%M"), b))
 
 
 # ───────────────────────── 計算邏輯 ─────────────────────────
@@ -290,7 +381,7 @@ def analyze_site(site, stages, mats, pays, today, conflict_stage_ids=frozenset()
     total = len(stages)
     done = sum(1 for s in stages if s["status"] == "完成")
     doing = [s for s in stages if s["status"] == "進行中"]
-    progress = round((done + 0.5 * len(doing)) / total * 100) if total else 0
+    progress = round(done / total * 100) if total else 0  # 已完成工種數 ÷ 全部工種數
 
     last_idx = -1
     for i, s in enumerate(stages):
@@ -406,31 +497,32 @@ def dashboard_data(conn):
     bars, conflicts = crew_bars(conn, today)
     conflict_ids = frozenset(b["id"] for b in bars if b["conflict"])
     sites = conn.execute("SELECT id FROM sites WHERE closed=0 ORDER BY start_date, id").fetchall()
+    now = datetime.now()
+    week_end = today + timedelta(days=7)
     cards = []
-    alerts = {"upcoming": [], "materials": [], "delayed": [], "payments": [], "conflicts": conflicts}
+    # 大螢幕不放金額、客戶電話地址：這裡只挑要顯示的欄位，不要整筆 site 丟出去
+    alerts = {"upcoming": [], "materials": [], "delayed": [], "conflicts": conflicts}
     for r in sites:
         site, stages, mats, pays = load_site_bundle(conn, r["id"])
         a = analyze_site(site, stages, mats, pays, today, conflict_ids)
-        note = conn.execute("SELECT * FROM notes WHERE site_id=? AND kind='異常' ORDER BY id DESC LIMIT 1",
-                            (site["id"],)).fetchone()
-        last_issue = None
-        if note:
-            try:
-                age = (datetime.now() - datetime.strptime(note["ts"], "%Y-%m-%d %H:%M")).days
-            except ValueError:
-                age = 0
-            if age <= 14:
-                last_issue = {"ts": note["ts"], "content": note["content"], "author": note["author"]}
-        cards.append({"id": site["id"], "name": site["name"], "client": site["client"],
-                      "engineer": site["engineer"], "sales": site["sales"],
-                      "start_date": site["start_date"], "end_date": site["end_date"],
+        stale_days = 0
+        try:
+            age = now - datetime.strptime(site["updated_at"], "%Y-%m-%d %H:%M")
+            if age > timedelta(days=STALE_DAYS):
+                stale_days = age.days
+        except ValueError:
+            pass
+        cards.append({"id": site["id"], "name": site["name"], "engineer": site["engineer"],
+                      "end_date": site["end_date"],
                       "progress": a["progress"], "done": a["done"], "total": a["total"],
-                      "current": a["current"], "next": a["next"], "nearest_mat": a["nearest_mat"],
-                      "light": a["light"], "auto_light": a["auto_light"], "manual_light": a["manual_light"],
-                      "reasons": a["reasons"], "last_issue": last_issue})
-        for s in a["upcoming"]:
-            alerts["upcoming"].append({"site": site["name"], "stage": s["name"], "crew": s["crew"],
-                                       "date": s["plan_start"], "days": s["days"]})
+                      "current": a["current"], "next": a["next"],
+                      "light": a["light"], "manual_light": a["manual_light"],
+                      "reasons": a["reasons"], "stale_days": stale_days})
+        for s in stages:  # 未來 7 天（含今天）要進場的工種
+            ps = pd(s["plan_start"])
+            if s["status"] == "未開始" and ps and today <= ps <= week_end:
+                alerts["upcoming"].append({"site": site["name"], "stage": s["name"], "crew": s["crew"],
+                                           "date": s["plan_start"], "days": (ps - today).days})
         for s in a["missed_start"]:
             alerts["upcoming"].append({"site": site["name"], "stage": s["name"], "crew": s["crew"],
                                        "date": s["plan_start"], "days": -s["days"], "missed": True})
@@ -439,14 +531,15 @@ def dashboard_data(conn):
         for s in a["delayed"]:
             alerts["delayed"].append({"site": site["name"], "stage": s["name"], "crew": s["crew"],
                                       "date": s["plan_end"], "days": s["days"]})
-        for p in a["claimable"]:
-            alerts["payments"].append({"site": site["name"], "seq": p["seq"], "pct": p["pct"],
-                                       "trigger": p["trigger_text"], "amount": p["amount"]})
-    alerts["upcoming"].sort(key=lambda x: x["days"])
+    alerts["upcoming"].sort(key=lambda x: (not x.get("missed"), x["date"]))
     alerts["materials"].sort(key=lambda x: x["days"])
     alerts["delayed"].sort(key=lambda x: -x["days"])
     rank = {"red": 0, "yellow": 1, "green": 2}
     cards.sort(key=lambda c: (rank[c["light"]], c["end_date"] or "9999"))
+    summary = {"active": len(cards),
+               "upcoming_7d": sum(1 for x in alerts["upcoming"] if not x.get("missed")),
+               "mat_overdue": sum(1 for x in alerts["materials"] if x["days"] < 0),
+               "delayed": len(alerts["delayed"]), "conflicts": len(conflicts)}
 
     # 甘特：今天起 28 天
     win_end = today + timedelta(days=27)
@@ -460,7 +553,7 @@ def dashboard_data(conn):
     gantt_rows.sort(key=lambda r: (not r["conflict"], min(x["start"] for x in r["bars"])))
     site_order = [c["id"] for c in sorted(cards, key=lambda c: c["id"])]
     return {"today": today.isoformat(), "generated": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-            "cards": cards, "alerts": alerts, "site_order": site_order,
+            "summary": summary, "cards": cards, "alerts": alerts, "site_order": site_order,
             "gantt": {"start": today.isoformat(), "days": 28, "rows": gantt_rows},
             "urls": server_urls()}
 
@@ -534,6 +627,55 @@ def api_info(conn, m, body, q):
 
 def api_dashboard(conn, m, body, q):
     return dashboard_data(conn)
+
+
+def api_auth(conn, m, body, q):
+    ok = session_ok(body.get("_token"))
+    return {"ok": ok, "pin_default": ok and get_setting(conn, "pin_default") == "1", "locked": lock_left()}
+
+
+def api_login(conn, m, body, q):
+    with AUTH_LOCK:
+        left = lock_left()
+        if left:
+            raise ApiError(f"密碼錯太多次，已鎖定，請 {left // 60 + 1} 分鐘後再試", 423)
+        if check_pin(conn, str(body.get("pin", ""))):
+            AUTH["fails"] = 0
+            token = secrets.token_urlsafe(24)
+            now = time.time()
+            for k in [k for k, v in SESSIONS.items() if v < now]:  # 順手清掉過期的
+                SESSIONS.pop(k, None)
+            SESSIONS[token] = now + SESSION_HOURS * 3600
+            return {"ok": True, "pin_default": get_setting(conn, "pin_default") == "1", "_cookie": token}
+        AUTH["fails"] += 1
+        if AUTH["fails"] >= PIN_MAX_FAIL:
+            AUTH["fails"] = 0
+            AUTH["lock_until"] = time.time() + PIN_LOCK_MINUTES * 60
+            print(f"[密碼] 連續輸入錯誤 {PIN_MAX_FAIL} 次，編輯頁鎖定 {PIN_LOCK_MINUTES} 分鐘")
+            raise ApiError(f"密碼錯誤 {PIN_MAX_FAIL} 次，鎖定 {PIN_LOCK_MINUTES} 分鐘", 423)
+        raise ApiError(f"密碼錯誤，還可以再試 {PIN_MAX_FAIL - AUTH['fails']} 次", 401)
+
+
+def api_logout(conn, m, body, q):
+    SESSIONS.pop(body.get("_token") or "", None)
+    return {"ok": True, "_cookie": ""}
+
+
+def api_change_pin(conn, m, body, q):
+    ed = need_editor(body)
+    if not check_pin(conn, str(body.get("old_pin", ""))):
+        raise ApiError("目前的密碼不對")
+    new = str(body.get("new_pin", ""))
+    if not re.fullmatch(r"\d{4}", new):
+        raise ApiError("新密碼要是 4 位數字")
+    if new == DEFAULT_PIN:
+        raise ApiError("不能用預設的 0000，請換一組")
+    set_pin(conn, new)
+    keep = body.get("_token")
+    for k in [k for k in SESSIONS if k != keep]:  # 其他裝置要用新密碼重新登入
+        SESSIONS.pop(k, None)
+    add_log(conn, ed, None, "修改編輯頁密碼", "")
+    return {"ok": True}
 
 
 def api_sites(conn, m, body, q):
@@ -830,8 +972,8 @@ def backup_once():
             src.backup(dst)
         src.close()
         dst.close()
-        print(f"[備份] 已備份資料庫 → backup/{os.path.basename(path)}")
-    cutoff = date.today() - timedelta(days=BACKUP_KEEP_DAYS)
+        print(f"[備份] 已備份資料庫 → {path}")
+    cutoff = date.today() - timedelta(days=BACKUP_KEEP_DAYS - 1)  # 保留最近 30 天（含今天）
     for fn in os.listdir(BACKUP_DIR):
         mm = re.match(r"warroom-(\d{4}-\d{2}-\d{2})\.db$", fn)
         if mm and pd(mm.group(1)) and pd(mm.group(1)) < cutoff:
@@ -840,12 +982,15 @@ def backup_once():
 
 
 def backup_loop():
+    """每分鐘看一次：過了 03:00 而今天還沒備份就備份。
+    所以平常是 03:00 備份；如果 03:00 時主機沒開，開機後會馬上補一份。"""
     while True:
         try:
-            backup_once()
+            if datetime.now().hour >= BACKUP_HOUR:
+                backup_once()
         except Exception as e:  # 備份失敗不能讓網站掛掉
             print(f"[備份] 失敗：{e}")
-        time.sleep(1800)  # 每 30 分鐘檢查一次，換日就會產生新備份
+        time.sleep(60)
 
 
 # ───────────────────────── 網址 ─────────────────────────
@@ -872,6 +1017,10 @@ def lan_ips():
 
 
 def server_urls():
+    if PUBLIC_URL:
+        return {"local": PUBLIC_URL, "lan": [PUBLIC_URL]}
+    if IN_DOCKER:  # 容器裡看到的是 Docker 內部 IP，顯示出來反而會誤導
+        return {"local": "", "lan": []}
     return {"local": f"http://localhost:{PORT_IN_USE}",
             "lan": [f"http://{ip}:{PORT_IN_USE}" for ip in lan_ips()]}
 
@@ -899,7 +1048,13 @@ ROUTES = [
     ("PUT", r"/api/payments/(\d+)", api_pay_update),
     ("DELETE", r"/api/notes/(\d+)", api_note_delete),
     ("GET", r"/api/logs", api_logs),
+    ("GET", r"/api/auth", api_auth),
+    ("POST", r"/api/login", api_login),
+    ("POST", r"/api/logout", api_logout),
+    ("POST", r"/api/settings/pin", api_change_pin),
 ]
+# 不用密碼就能呼叫的 API（大螢幕用）；其他 API 和匯出都要先輸入編輯頁密碼
+PUBLIC_API = {"/api/info", "/api/dashboard", "/api/auth", "/api/login", "/api/logout"}
 STATIC_FILES = {
     "/": "index.html", "/index.html": "index.html", "/edit": "edit.html", "/edit.html": "edit.html",
     "/dashboard.js": "dashboard.js", "/dashboard.css": "dashboard.css",
@@ -929,11 +1084,22 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
+    def token(self):
+        c = SimpleCookie()
+        try:
+            c.load(self.headers.get("Cookie") or "")
+        except Exception:  # noqa  壞掉的 cookie 當作沒登入
+            return ""
+        return c["wr_session"].value if "wr_session" in c else ""
+
     def handle_any(self, method):
         u = urlparse(self.path)
         path = u.path
         q = parse_qs(u.query)
         try:
+            if (path.startswith("/api/") and path not in PUBLIC_API or path.startswith("/export/")) \
+                    and not session_ok(self.token()):
+                raise ApiError("請先輸入編輯頁密碼", 401)
             if method == "GET" and path in STATIC_FILES:
                 fn = STATIC_FILES[path]
                 with open(os.path.join(STATIC_DIR, fn), "rb") as fh:
@@ -951,6 +1117,9 @@ class Handler(BaseHTTPRequestHandler):
                     n = int(self.headers.get("Content-Length") or 0)
                     if n:
                         body = json.loads(self.rfile.read(n).decode("utf-8") or "{}")
+                if not isinstance(body, dict):
+                    raise ApiError("資料格式不對")
+                body["_token"] = self.token()
                 conn = db()
                 try:
                     if method == "GET":
@@ -961,7 +1130,12 @@ class Handler(BaseHTTPRequestHandler):
                             conn.commit()
                 finally:
                     conn.close()
-                return self.send(200, result)
+                extra = None
+                if isinstance(result, dict) and "_cookie" in result:
+                    tok = result.pop("_cookie")
+                    age = SESSION_HOURS * 3600 if tok else 0
+                    extra = {"Set-Cookie": f"wr_session={tok}; Path=/; HttpOnly; SameSite=Strict; Max-Age={age}"}
+                return self.send(200, result, extra=extra)
             self.send(404, {"error": "找不到這個頁面"})
         except ApiError as e:
             self.send(e.code, {"error": str(e)})
@@ -1023,15 +1197,24 @@ def main():
     urls = server_urls()
     line = "═" * 56
     print(f"\n{line}\n  貝克室內裝修｜工地戰情室 已啟動\n{line}")
-    print(f"  這台電腦打開：     {urls['local']}")
-    if urls["lan"]:
+    if IN_DOCKER and not PUBLIC_URL:
+        print(f"  （Docker 模式）請用「NAS 的 IP:對外 port」打開，例如 http://192.168.1.10:8090")
+    elif urls["local"]:
+        print(f"  這台電腦打開：     {urls['local']}")
+    if IN_DOCKER and not PUBLIC_URL:
+        pass
+    elif urls["lan"]:
         for u in urls["lan"]:
             print(f"  同網路的電腦/手機：{u}")
             print(f"  編輯頁：           {u}/edit")
     else:
         print("  （找不到內網 IP，請確認這台電腦有連上公司 Wi-Fi 或網路線）")
+    print(f"  資料庫：{DB_PATH}\n  備份：  {BACKUP_DIR}（每天 {BACKUP_HOUR:02d}:00，保留 {BACKUP_KEEP_DAYS} 天）")
+    with db() as conn:
+        if get_setting(conn, "pin_default") == "1":
+            print(f"  ⚠ 編輯頁密碼還是預設的 {DEFAULT_PIN}，請登入編輯頁後到「⚙ 設定」修改")
     print(f"{line}\n  要關閉：直接關掉這個視窗，或按 Ctrl + C\n{line}\n")
-    if "--no-browser" not in sys.argv:
+    if "--no-browser" not in sys.argv and urls["local"]:
         threading.Timer(1.0, lambda: webbrowser.open(urls["local"])).start()
     try:
         httpd.serve_forever()
