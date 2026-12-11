@@ -26,9 +26,18 @@ ASK_TOOLS = {
     "Google_Calendar": ["delete_event"],
     "Google_Drive": ["trash_file"],
 }
-# 雲端 session 的連接器前綴是 mcp__<Server>__；本機 CLI 透過 claude.ai 連接器是 mcp__claude_ai_<Server>__
-PREFIXES = ["mcp__{s}__", "mcp__claude_ai_{s}__"]
-ASK = [p.format(s=s) + t for s, ts in ASK_TOOLS.items() for t in ts for p in PREFIXES]
+# 同一個服務在不同地方的 MCP server 名稱：
+#   雲端 session 連接器：mcp__<Server>__
+#   本機 CLI 的 claude.ai 連接器：mcp__claude_ai_<Server>__
+#   外掛程式內建的同款伺服器（Small Business、Productivity 外掛）：mcp__plugin_<外掛>_<伺服器>__
+SERVER_NAMES = {
+    "Gmail": ["Gmail", "claude_ai_Gmail", "plugin_small-business_gmail", "plugin_productivity_gmail"],
+    "Microsoft_365": ["Microsoft_365", "claude_ai_Microsoft_365"],
+    "Google_Calendar": ["Google_Calendar", "claude_ai_Google_Calendar",
+                        "plugin_small-business_google-calendar", "plugin_productivity_google_calendar"],
+    "Google_Drive": ["Google_Drive", "claude_ai_Google_Drive", "plugin_small-business_google-drive"],
+}
+ASK = [f"mcp__{n}__{t}" for s, ts in ASK_TOOLS.items() for t in ts for n in SERVER_NAMES[s]]
 
 MD_BLOCK = """
 # 全域工作規則
