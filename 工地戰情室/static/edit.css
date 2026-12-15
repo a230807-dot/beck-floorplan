@@ -121,6 +121,14 @@ textarea { min-height: 80px; resize: vertical; }
 .toast.show { transform: translateX(-50%) translateY(0); }
 .toast.err { background: #dc2626; }
 
+/* 工班名單 */
+.crew-head, .crew-row { display: grid; grid-template-columns: 1.3fr 130px 1fr 1fr 1.4fr 80px 64px; gap: 8px; align-items: center; }
+.crew-head { font-size: 13px; color: var(--muted); padding: 0 0 4px; }
+.crew-row + .crew-row { margin-top: 6px; }
+.crew-new { padding: 10px; border: 1px dashed var(--line); border-radius: 10px; }
+.unlisted { margin-top: 18px; padding: 12px; border-radius: 10px; background: rgba(250, 204, 21, .08); border: 1px solid rgba(250, 204, 21, .3); }
+.unlisted .btn { margin: 6px 6px 0 0; }
+
 /* ── 平板 ── */
 @media (max-width: 1200px) {
   .stage-head { display: none; }
@@ -150,6 +158,10 @@ textarea { min-height: 80px; resize: vertical; }
   .pay .c-trig { grid-column: 1 / -1; }
   .note-form { grid-template-columns: 1fr; }
   .sec { padding: 12px; }
+  .crew-head { display: none; }
+  .crew-row { grid-template-columns: minmax(0,1fr) minmax(0,1fr); background: rgba(255, 255, 255, .03); padding: 10px; border-radius: 10px; }
+  .crew-row > :first-child { grid-column: 1 / -1; font-weight: 700; }
+  .crew-row > .btn { justify-self: end; }
 }
 
 /* ── 密碼畫面 ── */

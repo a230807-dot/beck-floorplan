@@ -110,6 +110,11 @@ CREATE TABLE IF NOT EXISTS logs(
 CREATE TABLE IF NOT EXISTS settings(
   key TEXT PRIMARY KEY, value TEXT DEFAULT ''
 );
+CREATE TABLE IF NOT EXISTS crews(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL UNIQUE, trade TEXT DEFAULT '', contact TEXT DEFAULT '',
+  phone TEXT DEFAULT '', note TEXT DEFAULT '', created_at TEXT DEFAULT ''
+);
 CREATE INDEX IF NOT EXISTS idx_stages_site ON stages(site_id, seq);
 CREATE INDEX IF NOT EXISTS idx_logs_site ON logs(site_id, id);
 """
@@ -123,6 +128,7 @@ MAT_FIELDS = {"item": "項目", "due_date": "截止日", "status": "狀態", "no
 PAY_FIELDS = {"pct": "比例%", "trigger_text": "觸發條件", "trigger_stage": "綁定工序",
               "amount": "金額", "claim_ready": "手動標記可請款", "received": "已收款",
               "received_date": "收款日"}
+CREW_FIELDS = {"name": "工班名稱", "trade": "工種", "contact": "聯絡人", "phone": "電話", "note": "備註"}
 INT_FIELDS = {"contract_amount", "pct", "amount", "claim_ready", "received"}
 DATE_FIELDS = {"start_date", "end_date", "plan_start", "plan_end", "due_date", "received_date"}
 
@@ -156,6 +162,10 @@ def init_db():
             set_pin(conn, DEFAULT_PIN, is_default=True)
         if new:  # 第一次啟動才放範例工地
             seed_samples(conn)
+        if not get_setting(conn, "crews_seeded"):  # 第一次有工班名單：把工序裡已經用過的工班帶進來
+            for r in conn.execute("SELECT TRIM(crew) c, MIN(name) t FROM stages WHERE TRIM(crew)!='' GROUP BY TRIM(crew)").fetchall():
+                conn.execute("INSERT OR IGNORE INTO crews(name, trade, created_at) VALUES(?,?,?)", (r["c"], r["t"], now_str()))
+            put_setting(conn, "crews_seeded", "1")
 
 
 # ───────────────────────── 密碼與登入 ─────────────────────────
@@ -688,9 +698,66 @@ def api_sites(conn, m, body, q):
         a = analyze_site(site, stages, mats, pays, today, cids)
         out.append({"id": site["id"], "name": site["name"], "client": site["client"], "closed": site["closed"],
                     "light": a["light"] if not site["closed"] else "", "progress": a["progress"]})
-    crews = [r[0] for r in conn.execute(
-        "SELECT crew FROM stages WHERE TRIM(crew)!='' GROUP BY crew ORDER BY COUNT(*) DESC")]
+    crews = [r[0] for r in conn.execute("SELECT name FROM crews ORDER BY trade, name")]
+    for r in conn.execute("SELECT TRIM(crew) FROM stages WHERE TRIM(crew)!='' GROUP BY TRIM(crew) ORDER BY COUNT(*) DESC"):
+        if r[0] not in crews:
+            crews.append(r[0])
     return {"sites": out, "crews": crews}
+
+
+# ───────── 工班名單 ─────────
+def api_crews(conn, m, body, q):
+    rows = []
+    for r in conn.execute("SELECT * FROM crews ORDER BY trade, name"):
+        d = dict(r)
+        d["active"] = conn.execute(
+            """SELECT COUNT(*) FROM stages st JOIN sites s ON s.id=st.site_id
+               WHERE s.closed=0 AND st.status!='完成' AND TRIM(st.crew)=?""", (r["name"],)).fetchone()[0]
+        rows.append(d)
+    listed = {r["name"] for r in rows}
+    unlisted = [r[0] for r in conn.execute("SELECT TRIM(crew) FROM stages WHERE TRIM(crew)!='' GROUP BY TRIM(crew)")
+                if r[0] not in listed]
+    return {"crews": rows, "unlisted": unlisted}
+
+
+def api_crew_add(conn, m, body, q):
+    ed = need_editor(body)
+    f = {k: str(body.get(k, "") or "").strip() for k in CREW_FIELDS}
+    if not f["name"]:
+        raise ApiError("請輸入工班名稱")
+    if conn.execute("SELECT 1 FROM crews WHERE name=?", (f["name"],)).fetchone():
+        raise ApiError(f"「{f['name']}」已經在名單裡了")
+    conn.execute("INSERT INTO crews(name, trade, contact, phone, note, created_at) VALUES(?,?,?,?,?,?)",
+                 (f["name"], f["trade"], f["contact"], f["phone"], f["note"], now_str()))
+    add_log(conn, ed, None, "新增工班", f"{f['name']}（{f['trade'] or '未填工種'}）")
+    return {"ok": True}
+
+
+def api_crew_update(conn, m, body, q):
+    ed = need_editor(body)
+    r = row_site(conn, "crews", int(m.group(1)))
+    if "name" in body:
+        new = str(body["name"] or "").strip()
+        if not new:
+            raise ApiError("工班名稱不能空白")
+        if new != r["name"] and conn.execute("SELECT 1 FROM crews WHERE name=?", (new,)).fetchone():
+            raise ApiError(f"「{new}」已經在名單裡了")
+    _, diffs = update_row(conn, "crews", r["id"], CREW_FIELDS, body)
+    if "name" in body and str(body["name"]).strip() != r["name"]:
+        # 改名：所有工序裡的這個工班一起改，排程和撞期才不會斷掉
+        n = conn.execute("UPDATE stages SET crew=? WHERE TRIM(crew)=?", (str(body["name"]).strip(), r["name"])).rowcount
+        diffs.append(f"同步更新 {n} 個工序")
+    if diffs:
+        add_log(conn, ed, None, f"修改工班「{r['name']}」", "；".join(diffs))
+    return {"ok": True}
+
+
+def api_crew_delete(conn, m, body, q):
+    ed = need_editor(body)
+    r = row_site(conn, "crews", int(m.group(1)))
+    conn.execute("DELETE FROM crews WHERE id=?", (r["id"],))
+    add_log(conn, ed, None, "從名單移除工班", f"{r['name']}（已排的工序不受影響）")
+    return {"ok": True}
 
 
 def api_site_get(conn, m, body, q):
@@ -1068,6 +1135,10 @@ ROUTES = [
     ("POST", r"/api/login", api_login),
     ("POST", r"/api/logout", api_logout),
     ("POST", r"/api/settings/pin", api_change_pin),
+    ("GET", r"/api/crews", api_crews),
+    ("POST", r"/api/crews", api_crew_add),
+    ("PUT", r"/api/crews/(\d+)", api_crew_update),
+    ("DELETE", r"/api/crews/(\d+)", api_crew_delete),
 ]
 # 不用密碼就能呼叫的 API（大螢幕用）；其他 API 和匯出都要先輸入編輯頁密碼
 PUBLIC_API = {"/api/info", "/api/dashboard", "/api/auth", "/api/login", "/api/logout"}

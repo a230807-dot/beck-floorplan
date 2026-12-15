@@ -94,6 +94,48 @@ function renderSettings() {
   history.replaceState(null, '', '/edit#settings');
 }
 
+// ── 工班名單 ──
+const TRADES = ['水電', '泥作', '木工', '油漆', '系統櫃', '拆除', '清潔', '保護工程', '鋁窗', '空調', '玻璃', '地板', '壁紙', '其他'];
+
+async function renderCrews() {
+  state.current = null;
+  state.creating = false;
+  renderSiteList();
+  const d = await api('GET', '/api/crews');
+  const tradeOpts = v => `<option value="">（未填）</option>` +
+    [...new Set([...TRADES, v].filter(Boolean))].map(t => `<option ${t === v ? 'selected' : ''}>${esc(t)}</option>`).join('');
+  $('#detail').innerHTML = `
+  <section class="sec">
+    <div class="sec-title"><h2>👷 工班名單</h2><span class="hint">共 ${d.crews.length} 個。改完點旁邊空白處就會自動儲存。</span></div>
+    <p class="hint">這裡的工班，會出現在每個工地「工序 → 工班」的選單裡。<b>改名稱的話，所有工地裡用到這個工班的地方會一起改</b>。從名單刪除不會影響已經排好的工序。</p>
+    <div class="crew-head"><span>工班名稱</span><span>工種</span><span>聯絡人</span><span>電話</span><span>備註</span><span>排了</span><span></span></div>
+    <div class="tbl" id="crews">${d.crews.map(c => `
+      <div class="crew-row" data-crew="${c.id}">
+        <input data-cf="name" data-fk="c-${c.id}-name" value="${esc(c.name)}" aria-label="工班名稱">
+        <select data-cf="trade" data-fk="c-${c.id}-trade" aria-label="工種">${tradeOpts(c.trade)}</select>
+        <input data-cf="contact" data-fk="c-${c.id}-contact" value="${esc(c.contact)}" placeholder="聯絡人">
+        <input data-cf="phone" data-fk="c-${c.id}-phone" value="${esc(c.phone)}" placeholder="電話" type="tel">
+        <input data-cf="note" data-fk="c-${c.id}-note" value="${esc(c.note)}" placeholder="備註">
+        <span class="hint" title="未結案工地裡還沒完成的工序數">${c.active ? c.active + ' 個工序' : '—'}</span>
+        <button type="button" class="btn icon danger" data-del-crew aria-label="從名單刪除">🗑</button>
+      </div>`).join('') || '<div class="hint">名單是空的，從下面新增第一個工班。</div>'}</div>
+    <h3 style="margin-top:18px">＋ 新增工班</h3>
+    <div class="crew-row crew-new">
+      <input id="nc-name" placeholder="工班名稱，例如：阿明水電">
+      <select id="nc-trade">${tradeOpts('')}</select>
+      <input id="nc-contact" placeholder="聯絡人">
+      <input id="nc-phone" placeholder="電話" type="tel">
+      <input id="nc-note" placeholder="備註">
+      <span></span>
+      <button class="btn primary" type="button" id="btn-add-crew">新增</button>
+    </div>
+    ${d.unlisted.length ? `<div class="unlisted"><b>工序裡有用到、但不在名單上的工班：</b>
+      ${d.unlisted.map(n => `<button type="button" class="btn small" data-adopt="${esc(n)}">＋ ${esc(n)}</button>`).join(' ')}
+      <div class="hint">可能是打錯字或寫法不同（例如「阿明」和「阿明水電」）。按一下加入名單；如果是同一個工班，建議到工序裡改成名單上的寫法，撞期才抓得到。</div></div>` : ''}
+  </section>`;
+  history.replaceState(null, '', '/edit#crews');
+}
+
 // ── 載入 ──
 async function loadSites() {
   const d = await api('GET', '/api/sites');
@@ -301,6 +343,7 @@ function bind() {
   $('#login-form').addEventListener('submit', doLogin);
   $('#pin').addEventListener('input', e => { e.target.value = e.target.value.replace(/\D/g, ''); });
   $('#btn-settings').addEventListener('click', renderSettings);
+  $('#btn-crews').addEventListener('click', () => renderCrews().catch(e => toast(e.message, true)));
   $('#btn-warn-go').addEventListener('click', renderSettings);
   $('#btn-logout').addEventListener('click', async () => {
     try { await api('POST', '/api/logout', {}); } catch (e) { /* 反正要登出 */ }
@@ -337,6 +380,27 @@ function bind() {
           await reload();
         }
         return;
+      }
+      if (t.id === 'btn-add-crew') {
+        const body = { name: $('#nc-name').value.trim(), trade: $('#nc-trade').value, contact: $('#nc-contact').value,
+                       phone: $('#nc-phone').value, note: $('#nc-note').value };
+        if (!body.name) return toast('請輸入工班名稱', true);
+        await write('POST', '/api/crews', body, '已加入工班名單');
+        await loadSites();
+        return renderCrews();
+      }
+      if (t.closest('[data-adopt]')) {
+        await write('POST', '/api/crews', { name: t.closest('[data-adopt]').dataset.adopt }, '已加入工班名單');
+        await loadSites();
+        return renderCrews();
+      }
+      if (t.closest('[data-del-crew]')) {
+        const row = t.closest('[data-crew]');
+        const nm = row.querySelector('[data-cf=name]').value;
+        if (!confirm(`要把「${nm}」從工班名單刪除嗎？\n已經排好的工序不會受影響。`)) return;
+        await write('DELETE', `/api/crews/${row.dataset.crew}`, {}, '已從名單刪除');
+        await loadSites();
+        return renderCrews();
       }
       if (t.id === 'btn-save-pin') {
         const o = $('#pin-old').value, n = $('#pin-new').value, n2 = $('#pin-new2').value;
@@ -444,7 +508,18 @@ function bind() {
         await write('PUT', `/api/payments/${t.closest('[data-pay]').dataset.pay}`, { [t.dataset.pf]: val });
         return reload();
       }
+      if (t.dataset.cf) {
+        const row = t.closest('[data-crew]');
+        if (t.dataset.cf === 'name') {
+          if (!val.trim()) { toast('工班名稱不能空白', true); return renderCrews(); }
+          if (!confirm(`改成「${val.trim()}」？\n所有工地裡用到這個工班的工序會一起改名。`)) return renderCrews();
+        }
+        await write('PUT', `/api/crews/${row.dataset.crew}`, { [t.dataset.cf]: val });
+        await loadSites();
+        return renderCrews();
+      }
     } catch (err) {
+      if (e.target.dataset.cf) return renderCrews().catch(() => {});
       reload(); // 失敗就把畫面還原成資料庫裡的值
     }
   });
@@ -465,6 +540,7 @@ async function init() {
   try { const saved = localStorage.getItem('editor'); if (saved && state.info.editors.includes(saved)) sel.value = saved; } catch (e) { /* 無痕模式 */ }
   await loadSites();
   if (auth.pin_default || location.hash === '#settings') return renderSettings(); // 第一次打開：提醒先改密碼
+  if (location.hash === '#crews') return renderCrews();
   const hashId = +location.hash.slice(1);
   const first = state.sites.find(s => s.id === hashId) || (window.innerWidth >= 760 && state.sites.find(s => !s.closed));
   if (first) await openSite(first.id);
