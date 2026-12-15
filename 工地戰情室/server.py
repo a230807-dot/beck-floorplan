@@ -852,7 +852,13 @@ def backup_loop():
 PORT_IN_USE = DEFAULT_PORT
 
 
+_IP_CACHE = {"t": 0, "ips": []}
+
+
 def lan_ips():
+    """找出這台電腦所有內網 IP（同時接網路線和 Wi-Fi 時會有兩個）。結果快取 60 秒。"""
+    if time.time() - _IP_CACHE["t"] < 60:
+        return _IP_CACHE["ips"]
     ips = []
     try:
         s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -861,6 +867,14 @@ def lan_ips():
         s.close()
     except OSError:
         pass
+    try:  # Mac / Linux：列出每張網卡的 IP
+        import subprocess
+        out = subprocess.run(["ifconfig"], capture_output=True, text=True, timeout=3).stdout
+        for ip in re.findall(r"inet (?:addr:)?(\d+\.\d+\.\d+\.\d+)", out):
+            if ip not in ips:
+                ips.append(ip)
+    except Exception:
+        pass
     try:
         for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
             ip = info[4][0]
@@ -868,7 +882,9 @@ def lan_ips():
                 ips.append(ip)
     except OSError:
         pass
-    return [ip for ip in ips if not ip.startswith("127.")]
+    ips = [ip for ip in ips if not ip.startswith(("127.", "169.254."))]
+    _IP_CACHE.update(t=time.time(), ips=ips)
+    return ips
 
 
 def server_urls():

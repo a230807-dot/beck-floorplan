@@ -148,8 +148,9 @@ function renderGantt(g, siteOrder) {
 }
 
 function renderUrl(urls) {
-  const lan = urls.lan && urls.lan.length ? urls.lan[0] : urls.local;
-  document.getElementById('url').innerHTML = `手機/其他電腦打開：<b>${esc(lan)}</b>`;
+  const lan = urls.lan && urls.lan.length ? urls.lan : [urls.local];
+  // 同時接網路線和 Wi-Fi 時會有兩個網址，全部列出來，連得上哪個就用哪個
+  document.getElementById('url').innerHTML = `手機/其他電腦打開：${lan.map(u => `<b>${esc(u)}</b>`).join(' 或 ')}`;
 }
 
 async function refresh() {
