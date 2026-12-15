@@ -1,0 +1,5 @@
+# 資料庫與備份是公司資料，不放進 git
+data/
+backup/
+__pycache__/
+.DS_Store
