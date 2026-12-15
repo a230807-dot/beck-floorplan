@@ -14,7 +14,25 @@
   <label class="editor">修改人
     <select id="editor"><option value="">請選擇</option></select>
   </label>
+  <button class="btn small" id="btn-settings" type="button">⚙ 設定</button>
+  <button class="btn small" id="btn-logout" type="button">登出</button>
 </header>
+<div class="pin-warn" id="pin-warn" hidden>
+  ⚠ 編輯頁密碼還是預設的 <b>0000</b>，任何人都猜得到。<button class="btn small primary" type="button" id="btn-warn-go">現在去改密碼</button>
+</div>
+
+<!-- 密碼畫面：沒登入時蓋住整頁 -->
+<div class="login" id="login" hidden>
+  <form class="login-box" id="login-form" autocomplete="off">
+    <div class="login-brand">貝克</div>
+    <h2>工地戰情室｜編輯頁</h2>
+    <p class="hint">請輸入 4 位數共用密碼</p>
+    <input id="pin" class="pin" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="4" autocomplete="off" aria-label="4 位數密碼">
+    <button class="btn primary block" type="submit" id="btn-login">進入編輯頁</button>
+    <div class="login-msg" id="login-msg"></div>
+    <a class="hint" href="/">← 回大螢幕（不用密碼）</a>
+  </form>
+</div>
 
 <div class="layout">
   <aside class="side">

@@ -1,0 +1,16 @@
+# 貝克室內裝修｜工地戰情室
+# 在 Synology Container Manager「專案」裡貼上這份內容，或在有 Docker 的電腦執行：docker compose up -d
+services:
+  warroom:
+    build: .
+    image: beck-warroom:latest
+    container_name: beck-warroom
+    restart: unless-stopped        # NAS 重開機後自動啟動
+    ports:
+      - "8090:8090"                # 對外 port 8090：用 http://NAS的IP:8090 打開
+    environment:
+      - TZ=Asia/Taipei
+      # 大螢幕右上角顯示給同事的網址；把下面改成你 NAS 的 IP（不填就不顯示）
+      - PUBLIC_URL=
+    volumes:
+      - ./data:/data               # 資料庫和每日備份都存在這個資料夾
