@@ -14,3 +14,5 @@ services:
       - PUBLIC_URL=
     volumes:
       - ./data:/data               # 資料庫和每日備份都存在這個資料夾
+      # 程式直接讀 NAS 上的檔案：以後更新只要覆蓋 server.py / static，再按「重新啟動」就好，不用重新建置
+      - ./:/app:ro

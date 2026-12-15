@@ -46,6 +46,7 @@ PIN_LOCK_MINUTES = 10
 SESSION_HOURS = 12
 STALE_DAYS = 3  # 超過幾天沒人更新，大螢幕卡片變灰
 
+APP_VERSION = "2026-12-15 工班名單"  # 每次更新改這裡，編輯頁登入畫面和設定頁會顯示
 EDITORS = ["權鵬", "許珀源", "安安", "丁楚祐"]
 DEFAULT_STAGES = ["保護工程", "拆除", "水電", "泥作", "木工", "油漆", "系統櫃", "燈具安裝", "清潔", "驗收"]
 STAGE_STATUS = ["未開始", "進行中", "完成"]
@@ -632,7 +633,8 @@ def need_editor(body):
 # ───────────────────────── API ─────────────────────────
 def api_info(conn, m, body, q):
     return {"editors": EDITORS, "stage_status": STAGE_STATUS, "mat_status": MAT_STATUS,
-            "note_kinds": NOTE_KINDS, "default_stages": DEFAULT_STAGES, "urls": server_urls()}
+            "note_kinds": NOTE_KINDS, "default_stages": DEFAULT_STAGES, "urls": server_urls(),
+            "version": APP_VERSION}
 
 
 def api_dashboard(conn, m, body, q):

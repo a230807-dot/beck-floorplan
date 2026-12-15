@@ -90,6 +90,7 @@ function renderSettings() {
       <label>再輸入一次新密碼<input id="pin-new2" type="password" inputmode="numeric" maxlength="4" autocomplete="off"></label>
     </form>
     <div class="actions"><button class="btn primary" type="button" id="btn-save-pin">💾 儲存新密碼</button></div>
+    <p class="hint" style="margin-top:16px">程式版本：${esc(state.info && state.info.version || '舊版（沒有版本號）')}</p>
   </section>`;
   history.replaceState(null, '', '/edit#settings');
 }

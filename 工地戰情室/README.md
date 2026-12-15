@@ -97,9 +97,11 @@ docker/
 
 ### 程式更新時
 
-1. Container Manager → 專案 → `beck-warroom` →「停止」。
-2. File Station 把新的 `server.py`、`static` 覆蓋上去（**不要動 `data` 資料夾**）。
-3. 專案 →「動作」→「**建置**」，等它重新建置並啟動。
+1. File Station 把新的 `server.py`、`static` 覆蓋上去（**不要動 `data` 資料夾**）。
+2. Container Manager → 專案 → `beck-warroom` →「**停止**」再「**啟動**」（或「動作 → 重新啟動」）。
+3. 打開編輯頁，登入畫面最下面的「版本」和設定頁的「程式版本」是新的日期，就代表更新成功。
+
+> 2026-12-15 以前裝的版本：`docker-compose.yml` 也要換新的，並且這一次要用「動作 → **建置**」。之後就只要重新啟動。
 
 ---
 
