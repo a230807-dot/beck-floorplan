@@ -46,7 +46,7 @@ PIN_LOCK_MINUTES = 10
 SESSION_HOURS = 12
 STALE_DAYS = 3  # 超過幾天沒人更新，大螢幕卡片變灰
 
-APP_VERSION = "2026-12-15 工班名單"  # 每次更新改這裡，編輯頁登入畫面和設定頁會顯示
+APP_VERSION = "2026-12-24 工序拖拉排序"  # 每次更新改這裡，編輯頁登入畫面和設定頁會顯示
 EDITORS = ["權鵬", "許珀源", "安安", "丁楚祐"]
 DEFAULT_STAGES = ["保護工程", "拆除", "水電", "泥作", "木工", "油漆", "系統櫃", "燈具安裝", "清潔", "驗收"]
 STAGE_STATUS = ["未開始", "進行中", "完成"]
@@ -887,6 +887,25 @@ def api_stage_move(conn, m, body, q):
     return {"ok": True}
 
 
+def api_stage_order(conn, m, body, q):
+    """拖拉排序：一次收下整串工序的新順序，只改 seq，其他欄位不動"""
+    ed = need_editor(body)
+    sid = int(m.group(1))
+    lst = [dict(r) for r in conn.execute("SELECT id, name FROM stages WHERE site_id=? ORDER BY seq, id", (sid,))]
+    names = {r["id"]: r["name"] for r in lst}
+    ids = body.get("ids")
+    if not lst:
+        raise ApiError("找不到這個工地的工序", 404)
+    if not isinstance(ids, list) or any(type(i) is not int for i in ids) or sorted(ids) != sorted(names):
+        raise ApiError("工序剛被別人新增或刪除，畫面已更新，請再拖一次", 409)
+    if ids != [r["id"] for r in lst]:
+        for i, stage_id in enumerate(ids):
+            conn.execute("UPDATE stages SET seq=? WHERE id=?", (i + 1, stage_id))
+        touch(conn, sid)
+        add_log(conn, ed, sid, "調整工序順序", " → ".join(names[i] for i in ids))
+    return {"ok": True}
+
+
 def api_stage_delete(conn, m, body, q):
     ed = need_editor(body)
     st = stage_site(conn, int(m.group(1)))
@@ -1121,6 +1140,7 @@ ROUTES = [
     ("POST", r"/api/sites/(\d+)/close", api_site_close),
     ("POST", r"/api/sites/(\d+)/delete", api_site_delete),
     ("POST", r"/api/sites/(\d+)/stages", api_stage_add),
+    ("POST", r"/api/sites/(\d+)/stages/order", api_stage_order),
     ("POST", r"/api/sites/(\d+)/materials", api_mat_add),
     ("POST", r"/api/sites/(\d+)/notes", api_note_add),
     ("POST", r"/api/sites/(\d+)/payments/recalc", api_pay_recalc),

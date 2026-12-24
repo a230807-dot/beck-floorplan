@@ -68,14 +68,18 @@ textarea { min-height: 80px; resize: vertical; }
 .actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 14px; }
 
 /* 工序 */
-.stage { display: grid; grid-template-columns: 42px 1.2fr 230px 1.3fr 150px 150px 140px; gap: 8px; align-items: center; padding: 8px; border-radius: 10px; border: 1px solid transparent; }
+.stage { display: grid; grid-template-columns: 66px 1.2fr 230px 1.3fr 150px 150px 140px; gap: 8px; align-items: center; padding: 8px; border-radius: 10px; border: 1px solid transparent; }
 .stage + .stage { margin-top: 4px; }
 .stage:nth-child(odd) { background: rgba(255, 255, 255, .02); }
 .stage.s-done { opacity: .62; }
 .stage.s-doing { border-color: var(--blue); background: rgba(56, 189, 248, .07); }
 .stage.late { border-color: var(--red); background: rgba(239, 68, 68, .08); }
 .stage.clash .crew-in { border-color: var(--red); outline: 1px solid var(--red); }
-.stage .seq { display: flex; flex-direction: column; gap: 2px; }
+.stage .seq { display: grid; grid-template-columns: 36px 1fr; gap: 2px 4px; }
+.stage .grip { grid-row: span 2; display: flex; align-items: center; justify-content: center; font-size: 22px; color: var(--muted); background: var(--panel-2); border: 1px solid var(--line); border-radius: 6px; cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.stage .grip:hover { color: var(--accent); border-color: var(--accent); }
+.stage.dragging { position: relative; z-index: 5; opacity: 1; background: var(--panel-2) !important; border-color: var(--accent); box-shadow: 0 8px 24px rgba(0, 0, 0, .5); }
+body.is-dragging, body.is-dragging * { cursor: grabbing !important; user-select: none; -webkit-user-select: none; }
 .stage .seq button { min-height: 22px; padding: 0; font-size: 12px; border-radius: 5px; background: var(--panel-2); border: 1px solid var(--line); cursor: pointer; }
 .seg { display: flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
 .seg button { flex: 1; background: #0b111c; border: 0; min-height: 42px; cursor: pointer; padding: 0 4px; font-size: 14px; color: var(--muted); }
@@ -85,7 +89,7 @@ textarea { min-height: 80px; resize: vertical; }
 .seg button.on[data-v="完成"] { background: #15803d; color: #fff; font-weight: 800; }
 .mini { font-size: 12px; color: var(--muted); display: none; }
 .flag { font-size: 12px; color: #fca5a5; }
-.stage-head { display: grid; grid-template-columns: 42px 1.2fr 230px 1.3fr 150px 150px 140px; gap: 8px; padding: 0 8px 4px; font-size: 13px; color: var(--muted); }
+.stage-head { display: grid; grid-template-columns: 66px 1.2fr 230px 1.3fr 150px 150px 140px; gap: 8px; padding: 0 8px 4px; font-size: 13px; color: var(--muted); }
 .addrow { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
 .addrow input { flex: 1; min-width: 160px; width: auto; }
 
@@ -136,7 +140,8 @@ textarea { min-height: 80px; resize: vertical; }
   .stage { grid-template-columns: 42px minmax(0,1fr) minmax(0,1fr); grid-template-areas: "seq name name" "seq st st" "seq crew crew" "seq ps pe" "seq act act"; background: rgba(255, 255, 255, .03) !important; }
   .stage.s-doing { background: rgba(56, 189, 248, .07) !important; }
   .stage.late { background: rgba(239, 68, 68, .08) !important; }
-  .stage .seq { grid-area: seq; align-self: stretch; justify-content: center; }
+  .stage .seq { grid-area: seq; align-self: stretch; grid-template-columns: 1fr; grid-template-rows: 1fr 36px 36px; }
+  .stage .grip { grid-row: auto; }
   .stage .c-name { grid-area: name; } .stage .c-st { grid-area: st; } .stage .c-crew { grid-area: crew; }
   .stage .c-ps { grid-area: ps; } .stage .c-pe { grid-area: pe; } .stage .c-act { grid-area: act; }
   .stage + .stage { margin-top: 10px; }

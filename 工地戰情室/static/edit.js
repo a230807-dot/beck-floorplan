@@ -165,6 +165,11 @@ async function openSite(id, keepScroll) {
   const y = window.scrollY;
   const focusKey = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.fk : null;
   state.detail = await api('GET', `/api/sites/${id}`);
+  while (state.drag) { // 正在拖拉工序時先不要重畫畫面，放開後再拿最新資料
+    await state.drag.done;
+    if (state.current !== id) return;
+    state.detail = await api('GET', `/api/sites/${id}`);
+  }
   renderDetail();
   renderSiteList();
   if (keepScroll) window.scrollTo(0, y);
@@ -248,11 +253,11 @@ function renderDetail() {
   </section>
 
   <section class="sec">
-    <div class="sec-title"><h2>🔧 工序</h2><span class="hint">按「✓ 完成」會把這項改成完成，下一項自動變「進行中」。改欄位後離開欄位就會自動儲存。</span></div>
+    <div class="sec-title"><h2>🔧 工序</h2><span class="hint">按「✓ 完成」會把這項改成完成，下一項自動變「進行中」。按住左邊的 ⠿ 可以拖拉排序。改欄位後離開欄位就會自動儲存。</span></div>
     <div class="stage-head"><span>順序</span><span>工序</span><span>狀態</span><span>工班</span><span>預計進場</span><span>預計完成</span><span></span></div>
     <div id="stages">${stages.map((st, i) => `
       <div class="stage s-${st.status === '完成' ? 'done' : st.status === '進行中' ? 'doing' : 'todo'}${st.delayed ? ' late' : ''}${st.conflict ? ' clash' : ''}" data-stage="${st.id}">
-        <div class="seq"><button type="button" data-move="-1" ${i === 0 ? 'disabled' : ''} aria-label="上移">▲</button><button type="button" data-move="1" ${i === stages.length - 1 ? 'disabled' : ''} aria-label="下移">▼</button></div>
+        <div class="seq"><span class="grip" data-grip title="按住拖拉，調整順序">⠿</span><button type="button" data-move="-1" ${i === 0 ? 'disabled' : ''} aria-label="上移">▲</button><button type="button" data-move="1" ${i === stages.length - 1 ? 'disabled' : ''} aria-label="下移">▼</button></div>
         <div class="c-name"><input data-sf="name" data-fk="st-${st.id}-name" value="${esc(st.name)}" aria-label="工序名稱">${st.delayed ? '<span class="flag">⛔ 已過預計完成日</span>' : ''}</div>
         <div class="c-st seg">${state.info.stage_status.map(v => `<button type="button" data-v="${v}" class="${st.status === v ? 'on' : ''}">${v}</button>`).join('')}</div>
         <div class="c-crew"><input class="crew-in" data-sf="crew" data-fk="st-${st.id}-crew" list="crew-list" placeholder="工班名稱" value="${esc(st.crew)}" aria-label="工班">${st.conflict ? '<span class="flag">⚠ 這個工班同時段排了別的工地</span>' : ''}</div>
@@ -442,7 +447,7 @@ function bind() {
       if (t.id === 'btn-add-stage') {
         const name = $('#new-stage').value.trim();
         if (!name) return toast('請輸入工序名稱', true);
-        await write('POST', `/api/sites/${state.current}/stages`, { name }, '已新增，可用 ▲▼ 調整順序');
+        await write('POST', `/api/sites/${state.current}/stages`, { name }, '已新增，按住左邊 ⠿ 可拖拉調整順序');
         return reload();
       }
       if (t.id === 'btn-add-mat') {
@@ -490,6 +495,8 @@ function bind() {
     } catch (err) { /* 錯誤訊息已經用 toast 顯示 */ }
   });
 
+  D.addEventListener('pointerdown', startStageDrag);
+
   // 欄位改完就自動存
   D.addEventListener('change', async e => {
     const t = e.target;
@@ -524,6 +531,70 @@ function bind() {
       reload(); // 失敗就把畫面還原成資料庫裡的值
     }
   });
+}
+
+// ── 拖拉調整工序順序（滑鼠、觸控都可以）──
+function startStageDrag(e) {
+  const grip = e.target.closest('[data-grip]');
+  if (!grip || e.button !== 0 || !e.isPrimary || state.drag) return;
+  e.preventDefault();
+  if (document.activeElement) document.activeElement.blur(); // 正在改的欄位先存
+  try { editor(); } catch (err) { return toast(err.message, true); }
+
+  const row = grip.closest('[data-stage]'), box = row.parentElement, siteId = state.current;
+  const ids = () => [...box.children].map(x => +x.dataset.stage);
+  const before = ids();
+  const offset = e.clientY - row.getBoundingClientRect().top;
+  let y = e.clientY, raf = 0, finish;
+  state.drag = { done: new Promise(r => (finish = r)) };
+  row.classList.add('dragging');
+  document.body.classList.add('is-dragging');
+
+  // 只搬旁邊的列、不搬被拖的那一列，手機觸控才不會中斷
+  const place = () => {
+    const mid = el => { const r = el.getBoundingClientRect(); return r.top + r.height / 2; };
+    let n;
+    while ((n = row.nextElementSibling) && y > mid(n)) box.insertBefore(n, row);
+    while ((n = row.previousElementSibling) && y < mid(n)) row.after(n);
+    row.style.transform = '';
+    row.style.transform = `translateY(${y - offset - row.getBoundingClientRect().top}px)`;
+  };
+  const tick = () => { // 拖到畫面上下邊緣時自動捲動
+    const top = $('.top').getBoundingClientRect().bottom + 50, bottom = window.innerHeight - 60;
+    const b = box.getBoundingClientRect();
+    if (y < top && b.top < top) window.scrollBy(0, -Math.min(18, (top - y) / 4 + 2));
+    else if (y > bottom && b.bottom > bottom) window.scrollBy(0, Math.min(18, (y - bottom) / 4 + 2));
+    place();
+    raf = requestAnimationFrame(tick);
+  };
+  const move = ev => { if (ev.pointerId === e.pointerId) y = ev.clientY; };
+  const key = ev => { if (ev.key === 'Escape') end(false); };
+  const up = ev => { if (ev.pointerId === e.pointerId) { y = ev.clientY; end(true); } };
+  const cancel = ev => { if (ev.pointerId === e.pointerId) end(false); };
+  const end = async save => {
+    cancelAnimationFrame(raf);
+    window.removeEventListener('pointermove', move);
+    window.removeEventListener('pointerup', up);
+    window.removeEventListener('pointercancel', cancel);
+    window.removeEventListener('keydown', key);
+    if (save) place();
+    row.style.transform = '';
+    row.classList.remove('dragging');
+    document.body.classList.remove('is-dragging');
+    const after = ids(), changed = after.join() !== before.join();
+    if (!save && changed) before.forEach(id => box.append(box.querySelector(`[data-stage="${id}"]`)));
+    try {
+      if (save && changed) await write('POST', `/api/sites/${siteId}/stages/order`, { ids: after }, '順序已調整');
+    } catch (err) { /* 錯誤訊息已經用 toast 顯示，下面會還原成資料庫裡的順序 */ }
+    state.drag = null;
+    finish();
+    if (save && changed && state.current === siteId) reload().catch(() => {});
+  };
+  window.addEventListener('pointermove', move);
+  window.addEventListener('pointerup', up);
+  window.addEventListener('pointercancel', cancel);
+  window.addEventListener('keydown', key);
+  raf = requestAnimationFrame(tick);
 }
 
 async function init() {
