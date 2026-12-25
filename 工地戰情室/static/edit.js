@@ -252,6 +252,19 @@ function renderDetail() {
     ${siteForm(s, false)}
   </section>
 
+  <section class="sec" id="site-texts">
+    <div class="sec-title"><h2>📋 注意事項與施工內容</h2><span class="hint">在首頁點這個工地就看得到，<b>不用密碼</b>。請不要寫金額、客戶電話、地址或門鎖密碼。</span></div>
+    <div class="texts">
+      <label>⚠️ 注意事項<textarea data-tf="caution" data-fk="site-caution" rows="6" placeholder="例如：
+・施工時間 09:00–17:00，假日不能施工
+・搬運走貨梯，電梯要先鋪保護板">${esc(s.caution)}</textarea></label>
+      <label>🛠 施工內容<textarea data-tf="scope" data-fk="site-scope" rows="6" placeholder="例如：
+・全室地磚拆除重貼
+・廚房移位，水電重拉">${esc(s.scope)}</textarea></label>
+    </div>
+    <div class="actions"><button class="btn primary" type="button" id="btn-save-texts">💾 儲存注意事項與施工內容</button></div>
+  </section>
+
   <section class="sec">
     <div class="sec-title"><h2>🔧 工序</h2><span class="hint">按「✓ 完成」會把這項改成完成，下一項自動變「進行中」。按住左邊的 ⠿ 可以拖拉排序。改欄位後離開欄位就會自動儲存。</span></div>
     <div class="stage-head"><span>順序</span><span>工序</span><span>狀態</span><span>工班</span><span>預計進場</span><span>預計完成</span><span></span></div>
@@ -372,6 +385,12 @@ function bind() {
           await write('PUT', `/api/sites/${state.current}`, { manual_light: t.closest('button').dataset.light });
           await reload();
         }
+        return;
+      }
+      if (t.id === 'btn-save-texts') {
+        const o = {};
+        document.querySelectorAll('#site-texts [data-tf]').forEach(i => (o[i.dataset.tf] = i.value));
+        await write('PUT', `/api/sites/${state.current}`, o);
         return;
       }
       if (t.id === 'btn-save-site') {
@@ -501,6 +520,9 @@ function bind() {
   D.addEventListener('change', async e => {
     const t = e.target;
     const val = t.type === 'checkbox' ? (t.checked ? 1 : 0) : t.value;
+    if (t.dataset.tf) { // 長文字：離開欄位就存，存失敗也不重畫，免得打好的字不見
+      return write('PUT', `/api/sites/${state.current}`, { [t.dataset.tf]: val }).catch(() => {});
+    }
     try {
       if (t.dataset.sf) {
         const id = t.closest('[data-stage]').dataset.stage;

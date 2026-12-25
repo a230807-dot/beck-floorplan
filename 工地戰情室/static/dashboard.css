@@ -133,6 +133,52 @@ h1, h2 { margin: 0; }
 .manual { font-size: .8rem; color: var(--muted); margin-left: .3rem; }
 .empty { color: var(--muted); font-size: 1.3rem; padding: 2rem; text-align: center; grid-column: 1/-1; }
 
+.card[data-site] { cursor: pointer; }
+.card[data-site]:hover { border-color: var(--accent); }
+.card[data-site]:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+.card-go { margin-top: .6rem; text-align: right; color: var(--muted); font-size: .95rem; }
+.card[data-site]:hover .card-go { color: var(--accent); }
+
+/* ── 工地詳情 ── */
+body.dt-open { overflow: hidden; }
+.dt { position: fixed; inset: 0; z-index: 20; background: rgba(0, 0, 0, .7); display: flex; justify-content: center; padding: 1.2rem; }
+.dt[hidden] { display: none; }
+.dt-box { width: 100%; max-width: 100rem; overflow-y: auto; overscroll-behavior: contain; background: var(--bg); border: 1px solid var(--line); border-radius: 1rem; padding: 0 1.4rem 1.4rem; outline: none; }
+.dt-head { position: sticky; top: 0; z-index: 3; background: var(--bg); display: flex; align-items: center; gap: .9rem; padding: 1.1rem 0 .7rem; }
+.dt-head .light { margin: 0; }
+.dt-head .btn { white-space: nowrap; }
+.dt-title { min-width: 0; flex: 1; }
+.dt-title h2 { font-size: 1.8rem; line-height: 1.25; }
+.dt-title .sub { color: var(--muted); font-size: 1.05rem; }
+.dt-head .badge { margin-left: 0; }
+.dt-sec { background: var(--panel); border: 1px solid var(--line); border-radius: .8rem; padding: .9rem 1.1rem 1rem; margin-top: .9rem; }
+.dt-sec h3 { margin: 0 0 .5rem; font-size: 1.25rem; }
+.dt-caution { border-color: var(--accent); background: rgba(245, 184, 61, .1); }
+.dt-text { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 1.2rem; line-height: 1.65; }
+.dt-reasons { margin: 0; padding-left: 1.3rem; font-size: 1.1rem; color: #fde68a; }
+.dt-mats { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 20rem), 1fr)); gap: .5rem 1.2rem; font-size: 1.1rem; }
+.dt-mats li { display: flex; flex-wrap: wrap; gap: .1rem .7rem; border-top: 1px dashed var(--line); padding-top: .4rem; }
+.dt-mats small { width: 100%; color: var(--muted); }
+.dt-foot { margin-top: .8rem; text-align: right; font-size: .95rem; }
+.sg { --sg-label: 17rem; margin-top: .6rem; }
+.sg-row { display: grid; grid-template-columns: var(--sg-label) 1fr; border-top: 1px solid var(--line); }
+.sg-head { border-top: 0; }
+.sg-label { padding: .4rem .7rem .4rem 0; display: flex; flex-wrap: wrap; align-items: center; gap: 0 .5rem; font-size: 1.1rem; }
+.sg-label small { width: 100%; color: var(--muted); font-size: .92rem; }
+.sg-label small.t-orange { color: #fb923c; }
+.sg-st { font-size: .82rem; font-weight: 700; padding: .05rem .5rem; border-radius: 99rem; background: #374151; color: #fff; }
+.sg-st.done { background: #15803d; } .sg-st.doing { background: #0369a1; } .sg-st.late { background: #b91c1c; }
+.sg-track { position: relative; min-height: 1.6rem; overflow: hidden; }
+.sg-track > i { position: absolute; top: 0; bottom: 0; border-left: 1px solid rgba(255, 255, 255, .06); }
+.sg-track > i.we { background: rgba(255, 255, 255, .035); }
+.sg-track > i.now { background: rgba(245, 184, 61, .3); border-left: 0; min-width: 2px; }
+.sg-head span { position: absolute; bottom: .2rem; font-size: .82rem; color: var(--muted); white-space: nowrap; padding-left: 2px; }
+.sg-head span.we { color: #fca5a5; }
+.sg-bar { position: absolute; top: 50%; transform: translateY(-50%); height: 1.5rem; border-radius: .35rem; min-width: 4px; }
+.sg-bar.todo, .sg-bar-c.todo { background: #64748b; } .sg-bar.doing, .sg-bar-c.doing { background: #0ea5e9; }
+.sg-bar.done, .sg-bar-c.done { background: #16a34a; } .sg-bar.late, .sg-bar-c.late { background: var(--red); }
+.sg-none { position: relative; display: inline-block; padding: .5rem; color: var(--muted); font-size: .95rem; }
+
 /* ── 甘特圖 ── */
 .gantt-wrap { min-height: 70vh; background: var(--panel); border: 1px solid var(--line); border-radius: .9rem; padding: 1rem 1.1rem; }
 .sec-head { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: .5rem; margin-bottom: .7rem; }
@@ -169,7 +215,7 @@ h1, h2 { margin: 0; }
 .foot { color: var(--muted); font-size: .85rem; text-align: center; margin-top: 1rem; }
 
 /* ── 全螢幕時隱藏不需要的東西 ── */
-:fullscreen .top-right .btn[href] { display: none; }
+:fullscreen .top-right .btn[href], :fullscreen .dt-head .btn[href] { display: none; }
 
 /* ── 小螢幕（手機看首頁） ── */
 @media (max-width: 1300px) {
@@ -189,4 +235,13 @@ h1, h2 { margin: 0; }
   .sum-mini { margin-left: 0; align-items: flex-start; }
   .brand h1 { font-size: 1.6rem; }
   .gantt { --label: 6.5rem; }
+  .dt { padding: 0; }
+  .dt-box { border: 0; border-radius: 0; padding: 0 16px 24px; }
+  .dt-head { flex-wrap: wrap; gap: .5rem .7rem; }
+  .dt-head .light { width: 1.4rem; height: 1.4rem; }
+  .dt-title { flex-basis: calc(100% - 3rem); }
+  .dt-title h2 { font-size: 1.45rem; }
+  .dt-close { margin-left: auto; }
+  .legend { flex-wrap: wrap; }
+  .sg { --sg-label: 10rem; }
 }

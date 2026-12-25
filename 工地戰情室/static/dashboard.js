@@ -42,7 +42,7 @@ function renderCards(cards) {
     const reasons = c.reasons.length
       ? `<div class="reasons">${c.reasons.slice(0, 2).map(r => `<div>${esc(r)}</div>`).join('')}${c.reasons.length > 2 ? `<div class="more">…等 ${c.reasons.length} 項</div>` : ''}</div>` : '';
     const stale = c.stale_days ? ' stale' : '';
-    return `<article class="card ${c.light}${stale}">
+    return `<article class="card ${c.light}${stale}" data-site="${c.id}" tabindex="0" role="button" aria-label="看 ${esc(c.name)} 詳情">
       ${c.stale_days ? `<span class="stale-tag">${c.stale_days} 天沒更新</span>` : ''}
       <div class="card-head">
         <span class="light ${c.light}" title="${LIGHT_TEXT[c.light]}"></span>
@@ -61,6 +61,7 @@ function renderCards(cards) {
         <div class="bar"><i style="width:${c.progress}%"></i></div>
       </div>
       ${reasons}
+      <div class="card-go">點一下看詳情 ›</div>
     </article>`;
   }).join('');
 }
@@ -158,6 +159,137 @@ async function refresh() {
   }
 }
 
+// ── 工地詳情（點卡片打開；網址會變成 /#site-3，可以直接傳給同事）──
+const IDLE_CLOSE_MS = 180000; // 大螢幕全螢幕時，3 分鐘沒人動就自動回總覽
+const detail = { id: null, idle: null, opened: false };
+
+const fmtMD = s => { const [, m, d] = s.split('-'); return `${+m}/${+d}`; };
+
+function siteGantt(stages, today) {
+  const DAY = 86400000, num = s => Math.round(Date.parse(s + 'T00:00:00Z') / DAY);
+  const rows = stages.map(s => {
+    let a = s.plan_start || s.plan_end, b = s.plan_end || s.plan_start;
+    if (a > b) [a, b] = [b, a];
+    return { s, a, b };
+  });
+  const dated = rows.filter(r => r.a);
+  const cls = s => s.late ? 'late' : s.status === '完成' ? 'done' : s.status === '進行中' ? 'doing' : 'todo';
+  const label = r => `<div class="sg-label"><b>${esc(r.s.name)}</b><span class="sg-st ${cls(r.s)}">${r.s.late ? '延誤' : esc(r.s.status)}</span>
+      <small>${esc(r.s.crew || '工班未定')}${r.a ? `・${fmtMD(r.a)}${r.b !== r.a ? '–' + fmtMD(r.b) : ''}` : ''}</small>${r.s.conflict ? '<small class="t-orange">⚠ 工班撞期</small>' : ''}</div>`;
+  if (!dated.length) {
+    return `<div class="sg">${rows.map(r => `<div class="sg-row nodate">${label(r)}<div class="sg-track"><span class="sg-none">日期還沒排</span></div></div>`).join('') || '<div class="muted">還沒有工序</div>'}</div>`;
+  }
+  const start = Math.min(...dated.map(r => num(r.a))), end = Math.max(...dated.map(r => num(r.b)));
+  const n = end - start + 1, t = num(today);
+  const step = n <= 31 ? 1 : Math.ceil(n / 14 / 7) * 7; // 一個月內看每天，更長就看每週
+  const pos = d => (d - start) / n * 100;
+  const ticks = [];
+  for (let d = start; d <= end; d += step) {
+    const x = new Date(d * DAY), wd = x.getUTCDay();
+    const first = d === start || step > 1 || x.getUTCDate() === 1;
+    ticks.push({ left: pos(d), w: Math.min(step, end - d + 1) / n * 100, we: step === 1 && (wd === 0 || wd === 6), text: (first ? `${x.getUTCMonth() + 1}/` : '') + x.getUTCDate() });
+  }
+  const inRange = t >= start && t <= end;
+  const bg = ticks.map(k => `<i class="${k.we ? 'we' : ''}" style="left:${k.left}%;width:${k.w}%"></i>`).join('') +
+    (inRange ? `<i class="now" style="left:${pos(t)}%;width:${100 / n}%"></i>` : '');
+  return `<div class="sg"><div class="sg-row sg-head"><div class="sg-label"></div><div class="sg-track">${ticks.map(k => `<span class="${k.we ? 'we' : ''}" style="left:${k.left}%;width:${k.w}%">${k.text}</span>`).join('')}</div></div>
+    ${rows.map(r => `<div class="sg-row${r.a ? '' : ' nodate'}">${label(r)}<div class="sg-track">${bg}${r.a
+      ? `<div class="sg-bar ${cls(r.s)}" title="${esc(r.s.name)} ${fmtD(r.a)} ~ ${fmtD(r.b)}" style="left:${pos(num(r.a))}%;width:${(num(r.b) - num(r.a) + 1) / n * 100}%"></div>`
+      : '<span class="sg-none">日期還沒排</span>'}</div></div>`).join('')}</div>`;
+}
+
+function renderDetail(d) {
+  const { site: s, analysis: a } = d;
+  const text = (v, empty) => v ? `<div class="dt-text">${esc(v)}</div>` : `<div class="muted">${empty}</div>`;
+  const today = new Date(d.today + 'T00:00:00');
+  const mats = d.materials.map(m => {
+    const days = m.due_date ? Math.round((new Date(m.due_date + 'T00:00:00') - today) / 86400000) : null;
+    const wait = m.status === '待客戶決定';
+    return `<li><b>${esc(m.item)}</b><span class="${!wait ? 't-green' : days !== null && days < 0 ? 't-red' : 't-yellow'}">${esc(m.status)}</span>
+      <small>${m.due_date ? `${fmtD(m.due_date)} 截止${wait ? `（${relDays(days)}）` : ''}` : '沒有截止日'}</small></li>`;
+  }).join('');
+  const box = document.getElementById('dt-box'), y = box.scrollTop;
+  box.innerHTML = `
+    <div class="dt-head">
+      <span class="light ${a.light}"></span>
+      <div class="dt-title"><h2>${esc(s.name)}</h2>
+        <div class="sub">工務 ${esc(s.engineer || '—')}　業務 ${esc(s.sales || '—')}　開工 ${fmtD(s.start_date)}　預計完工 ${fmtD(s.end_date)}</div></div>
+      <span class="badge ${a.light}">${LIGHT_TEXT[a.light]}</span>
+      <a class="btn" href="/edit#${s.id}">✏️ 編輯</a>
+      <button class="btn dt-close" type="button" data-close>✕ 關閉</button>
+    </div>
+    <div class="prog"><div class="prog-top"><span>已完成 ${a.done}/${a.total} 個工種</span><b>${a.progress}%</b></div><div class="bar"><i style="width:${a.progress}%"></i></div></div>
+    <section class="dt-sec dt-caution"><h3>⚠️ 注意事項</h3>${text(s.caution, '還沒填。到編輯頁「注意事項與施工內容」填寫。')}</section>
+    ${a.reasons.length ? `<section class="dt-sec"><h3>🔔 目前要處理</h3><ul class="dt-reasons">${a.reasons.map(r => `<li>${esc(r)}</li>`).join('')}</ul></section>` : ''}
+    <section class="dt-sec"><h3>🛠 施工內容</h3>${text(s.scope, '還沒填。到編輯頁「注意事項與施工內容」填寫。')}</section>
+    <section class="dt-sec"><h3>📅 工序甘特圖</h3>
+      <div class="legend"><span class="lg sg-bar-c done"></span>完成<span class="lg sg-bar-c doing"></span>進行中<span class="lg sg-bar-c todo"></span>未開始<span class="lg sg-bar-c late"></span>延誤<span class="lg lg-today"></span>今天</div>
+      ${siteGantt(d.stages, d.today)}</section>
+    <section class="dt-sec"><h3>🎨 客戶選材</h3>${mats ? `<ul class="dt-mats">${mats}</ul>` : '<div class="muted">沒有選材項目</div>'}</section>
+    <div class="muted dt-foot">最後更新 ${esc(s.updated_at)}</div>`;
+  box.scrollTop = y;
+}
+
+async function loadDetail() {
+  const id = detail.id;
+  if (!id) return;
+  const box = document.getElementById('dt-box');
+  try {
+    const d = await api('GET', `/api/dashboard/site/${id}`);
+    if (detail.id === id) renderDetail(d);
+  } catch (e) {
+    if (detail.id !== id || (!e.status && box.querySelector('.dt-head'))) return; // 斷線時保留原本的畫面
+    box.innerHTML = `<div class="empty">${esc(e.status ? e.message : '連線中斷，自動重試中…')}<br><br><button class="btn" type="button" data-close>✕ 關閉</button></div>`;
+  }
+}
+
+function closeDetail() {
+  if (detail.opened) history.back(); // 從卡片點進來的：等於按「上一頁」
+  else { history.replaceState(null, '', location.pathname + location.search); syncDetail(); }
+}
+
+// 開或關都看網址，手機按「上一頁」也能關
+function syncDetail() {
+  const m = /^#site-(\d+)$/.exec(location.hash);
+  const was = detail.id;
+  detail.id = m ? +m[1] : null;
+  if (!detail.id) detail.opened = false;
+  document.getElementById('dt').hidden = !detail.id;
+  document.body.classList.toggle('dt-open', !!detail.id);
+  if (detail.id && detail.id !== was) {
+    const box = document.getElementById('dt-box');
+    box.innerHTML = '<div class="empty">載入中…</div>';
+    box.scrollTop = 0;
+    box.focus({ preventScroll: true });
+    loadDetail();
+  }
+  if (!detail.id && was) {
+    const card = document.querySelector(`.card[data-site="${was}"]`);
+    if (card) card.focus({ preventScroll: true });
+  }
+  bumpIdle();
+  restartRotate();
+}
+
+function bumpIdle() {
+  clearTimeout(detail.idle);
+  if (detail.id) detail.idle = setTimeout(() => (document.fullscreenElement ? closeDetail() : bumpIdle()), IDLE_CLOSE_MS);
+}
+
+function openCard(e) {
+  const card = e.target.closest('.card[data-site]');
+  if (!card) return;
+  e.preventDefault();
+  detail.opened = true;
+  location.hash = `site-${card.dataset.site}`;
+}
+document.getElementById('cards').addEventListener('click', openCard);
+document.getElementById('cards').addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') openCard(e); });
+document.getElementById('dt').addEventListener('click', e => { if (e.target.id === 'dt' || e.target.closest('[data-close]')) closeDetail(); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && detail.id) closeDetail(); });
+['pointermove', 'pointerdown', 'keydown', 'wheel', 'touchmove'].forEach(t => document.addEventListener(t, bumpIdle, { passive: true }));
+window.addEventListener('hashchange', syncDetail);
+
 // ── 兩頁輪播 ──
 const rot = { page: 0, hold: false, timer: null };
 try { rot.hold = localStorage.getItem('hold') === '1'; } catch (e) { /* 無痕模式 */ }
@@ -175,7 +307,7 @@ function restartRotate() {
   bar.classList.remove('run');
   document.getElementById('btn-hold').classList.toggle('on', rot.hold);
   document.getElementById('btn-hold').textContent = rot.hold ? '▶ 恢復輪播' : '⏸ 停在這頁';
-  if (rot.hold) return;
+  if (rot.hold || detail.id) return; // 正在看工地詳情時也不換頁
   void bar.offsetWidth; // 讓進度條動畫重新開始
   bar.style.setProperty('--dur', ROTATE_MS + 'ms');
   bar.classList.add('run');
@@ -201,7 +333,8 @@ document.addEventListener('fullscreenchange', () => {
 tickClock();
 setInterval(tickClock, 1000);
 refresh();
-setInterval(refresh, REFRESH_MS);
+setInterval(() => { refresh(); loadDetail(); }, REFRESH_MS);
 showPage(rot.page);
+syncDetail();
 // 從編輯頁切回來時立刻更新
-document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { refresh(); loadDetail(); } });

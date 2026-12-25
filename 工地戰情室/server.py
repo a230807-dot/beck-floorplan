@@ -46,7 +46,7 @@ PIN_LOCK_MINUTES = 10
 SESSION_HOURS = 12
 STALE_DAYS = 3  # 超過幾天沒人更新，大螢幕卡片變灰
 
-APP_VERSION = "2026-12-24 工序拖拉排序"  # 每次更新改這裡，編輯頁登入畫面和設定頁會顯示
+APP_VERSION = "2026-12-25 工地詳情頁"  # 每次更新改這裡，編輯頁登入畫面和設定頁會顯示
 EDITORS = ["權鵬", "許珀源", "安安", "丁楚祐"]
 DEFAULT_STAGES = ["保護工程", "拆除", "水電", "泥作", "木工", "油漆", "系統櫃", "燈具安裝", "清潔", "驗收"]
 STAGE_STATUS = ["未開始", "進行中", "完成"]
@@ -75,6 +75,7 @@ CREATE TABLE IF NOT EXISTS sites(
   contract_amount INTEGER DEFAULT 0,
   manual_light TEXT DEFAULT '',
   closed INTEGER DEFAULT 0, closed_at TEXT DEFAULT '',
+  caution TEXT DEFAULT '', scope TEXT DEFAULT '',
   created_at TEXT DEFAULT '', updated_at TEXT DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS stages(
@@ -123,6 +124,7 @@ CREATE INDEX IF NOT EXISTS idx_logs_site ON logs(site_id, id);
 SITE_FIELDS = {"name": "案名", "client": "客戶姓名", "phone": "電話", "address": "地址",
                "sales": "負責業務", "engineer": "負責工務", "start_date": "開工日",
                "end_date": "預計完工日", "contract_amount": "合約總價", "manual_light": "手動狀態燈"}
+SITE_TEXTS = {"caution": "注意事項", "scope": "施工內容"}  # 詳情頁的長文字，不用密碼就看得到
 STAGE_FIELDS = {"name": "工序名稱", "status": "狀態", "crew": "工班",
                 "plan_start": "預計進場日", "plan_end": "預計完成日"}
 MAT_FIELDS = {"item": "項目", "due_date": "截止日", "status": "狀態", "note": "備註"}
@@ -158,6 +160,10 @@ def init_db():
     new = not os.path.exists(DB_PATH)
     with db() as conn:
         conn.executescript(SCHEMA)
+        have = {r["name"] for r in conn.execute("PRAGMA table_info(sites)")}
+        for col in SITE_TEXTS:  # 舊資料庫補上新欄位，原本的資料不動
+            if col not in have:
+                conn.execute(f"ALTER TABLE sites ADD COLUMN {col} TEXT DEFAULT ''")
         conn.execute("PRAGMA journal_mode = WAL")
         if not get_setting(conn, "pin_hash"):  # 第一次：密碼預設 0000
             set_pin(conn, DEFAULT_PIN, is_default=True)
@@ -599,6 +605,8 @@ def show(field, v):
         return "開工日" if v == "__start__" else (v or "手動")
     if field in ("amount", "contract_amount"):
         return f"{int(v or 0):,}"
+    if field in SITE_TEXTS and v and len(v) > 300:
+        return v[:300] + "…"
     return v if v not in ("", None) else "（空白）"
 
 
@@ -639,6 +647,26 @@ def api_info(conn, m, body, q):
 
 def api_dashboard(conn, m, body, q):
     return dashboard_data(conn)
+
+
+def api_dashboard_site(conn, m, body, q):
+    """大螢幕點工地卡片看的詳情。不用密碼，所以只挑能公開的欄位：
+    沒有金額、收款、客戶姓名電話地址，也沒有內部備註。"""
+    today = date.today()
+    site, stages, mats, pays = load_site_bundle(conn, int(m.group(1)))
+    if site["closed"]:
+        raise ApiError("這個工地已結案", 404)
+    bars, _ = crew_bars(conn, today)
+    cids = frozenset(b["id"] for b in bars if b["conflict"])
+    a = analyze_site(site, stages, mats, pays, today, cids)
+    late = {s["id"] for s in a["delayed"]}
+    return {"today": today.isoformat(),
+            "site": {k: site[k] for k in ("id", "name", "sales", "engineer", "start_date", "end_date",
+                                          "caution", "scope", "updated_at")},
+            "analysis": {k: a[k] for k in ("progress", "done", "total", "light", "reasons")},
+            "stages": [{**{k: s[k] for k in ("name", "status", "crew", "plan_start", "plan_end")},
+                        "late": s["id"] in late, "conflict": s["id"] in cids} for s in stages],
+            "materials": [{k: x[k] for k in ("item", "due_date", "status")} for x in mats]}
 
 
 def api_auth(conn, m, body, q):
@@ -794,10 +822,10 @@ def api_site_update(conn, m, body, q):
     sid = int(m.group(1))
     if "name" in body and not str(body["name"]).strip():
         raise ApiError("案名不能空白")
-    _, diffs = update_row(conn, "sites", sid, SITE_FIELDS, body)
+    _, diffs = update_row(conn, "sites", sid, {**SITE_FIELDS, **SITE_TEXTS}, body)
     if diffs:
         touch(conn, sid)
-        add_log(conn, ed, sid, "修改基本資料", "；".join(diffs))
+        add_log(conn, ed, sid, "修改工地說明" if set(body) & set(SITE_TEXTS) else "修改基本資料", "；".join(diffs))
     return {"ok": True, "changed": len(diffs)}
 
 
@@ -1033,14 +1061,14 @@ def export_csv(conn, key):
     if key == "sites":
         today = date.today()
         w.writerow(["案名", "客戶姓名", "電話", "地址", "負責業務", "負責工務", "開工日", "預計完工日",
-                    "合約總價", "整體進度%", "狀態燈", "目前工種", "是否結案", "最後更新"])
+                    "合約總價", "整體進度%", "狀態燈", "目前工種", "是否結案", "最後更新", "注意事項", "施工內容"])
         for r in conn.execute("SELECT id FROM sites ORDER BY closed, id"):
             s, st, ma, pa = load_site_bundle(conn, r["id"])
             a = analyze_site(s, st, ma, pa, today)
             w.writerow([s["name"], s["client"], s["phone"], s["address"], s["sales"], s["engineer"],
                         s["start_date"], s["end_date"], s["contract_amount"], a["progress"],
                         LIGHT_ZH[a["light"]], "、".join(c["name"] for c in a["current"]),
-                        "已結案" if s["closed"] else "進行中", s["updated_at"]])
+                        "已結案" if s["closed"] else "進行中", s["updated_at"], s["caution"], s["scope"]])
     else:
         cur = conn.execute(sql)
         w.writerow([d[0] for d in cur.description])
@@ -1133,6 +1161,7 @@ def server_urls():
 ROUTES = [
     ("GET", r"/api/info", api_info),
     ("GET", r"/api/dashboard", api_dashboard),
+    ("GET", r"/api/dashboard/site/(\d+)", api_dashboard_site),
     ("GET", r"/api/sites", api_sites),
     ("POST", r"/api/sites", api_site_create),
     ("GET", r"/api/sites/(\d+)", api_site_get),
@@ -1164,6 +1193,7 @@ ROUTES = [
 ]
 # 不用密碼就能呼叫的 API（大螢幕用）；其他 API 和匯出都要先輸入編輯頁密碼
 PUBLIC_API = {"/api/info", "/api/dashboard", "/api/auth", "/api/login", "/api/logout"}
+PUBLIC_PREFIX = "/api/dashboard/"  # 大螢幕的工地詳情
 STATIC_FILES = {
     "/": "index.html", "/index.html": "index.html", "/edit": "edit.html", "/edit.html": "edit.html",
     "/dashboard.js": "dashboard.js", "/dashboard.css": "dashboard.css",
@@ -1206,7 +1236,8 @@ class Handler(BaseHTTPRequestHandler):
         path = u.path
         q = parse_qs(u.query)
         try:
-            if (path.startswith("/api/") and path not in PUBLIC_API or path.startswith("/export/")) \
+            if (path.startswith("/api/") and path not in PUBLIC_API
+                    and not path.startswith(PUBLIC_PREFIX) or path.startswith("/export/")) \
                     and not session_ok(self.token()):
                 raise ApiError("請先輸入編輯頁密碼", 401)
             if method == "GET" and path in STATIC_FILES:

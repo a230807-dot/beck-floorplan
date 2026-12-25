@@ -67,6 +67,11 @@ textarea { min-height: 80px; resize: vertical; }
 .status-box ul { margin: 4px 0 0; padding-left: 18px; color: #fde68a; font-size: 14px; }
 .actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 14px; }
 
+/* 注意事項、施工內容 */
+.texts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); gap: 14px; }
+.texts label { display: flex; flex-direction: column; gap: 6px; font-weight: 700; }
+.texts textarea { font-weight: 400; min-height: 160px; }
+
 /* 工序 */
 .stage { display: grid; grid-template-columns: 66px 1.2fr 230px 1.3fr 150px 150px 140px; gap: 8px; align-items: center; padding: 8px; border-radius: 10px; border: 1px solid transparent; }
 .stage + .stage { margin-top: 4px; }
