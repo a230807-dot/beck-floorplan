@@ -26,6 +26,18 @@ function renderSummary(s) {
 }
 
 // ── 工地卡片 ──
+// 太久沒更新的卡片：一間掉眼淚的小房子
+const SAD_HOUSE = `<svg viewBox="0 0 64 60" aria-hidden="true">
+  <rect x="44" y="8" width="7" height="14" rx="1.5" fill="#c2703d"/>
+  <path d="M12 28h40v24a5 5 0 0 1-5 5H17a5 5 0 0 1-5-5z" fill="#ffe3b3"/>
+  <path d="M32 4 5 27a3 3 0 0 0 2 5.300h50a3 3 0 0 0 2-5.300z" fill="#f5894b"/>
+  <circle cx="24" cy="41" r="3.2" fill="#3b2a1e"/><circle cx="40" cy="41" r="3.2" fill="#3b2a1e"/>
+  <circle cx="25" cy="40" r="1" fill="#fff"/><circle cx="41" cy="40" r="1" fill="#fff"/>
+  <path d="m19 36 6-2M45 36l-6-2" stroke="#3b2a1e" stroke-width="1.6" stroke-linecap="round"/>
+  <path d="M28 50q4-4 8 0" fill="none" stroke="#3b2a1e" stroke-width="2" stroke-linecap="round"/>
+  <circle cx="18.5" cy="46" r="2.6" fill="#ff9f9f"/><circle cx="45.5" cy="46" r="2.6" fill="#ff9f9f"/>
+  <path class="tear" d="M42 45q3 4.5 0 6-3-1.5 0-6z" fill="#4cc3ff"/></svg>`;
+
 function renderCards(cards) {
   const el = document.getElementById('cards');
   if (!cards.length) {
@@ -61,6 +73,7 @@ function renderCards(cards) {
         <div class="bar"><i style="width:${c.progress}%"></i></div>
       </div>
       ${reasons}
+      ${c.stale_days ? `<div class="lonely">${SAD_HOUSE}<span>誰快來關心我啊～</span></div>` : ''}
     </article>`;
   }).join('');
 }

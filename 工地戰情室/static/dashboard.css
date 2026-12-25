@@ -123,7 +123,17 @@ h1, h2 { margin: 0; }
 .nx-date { margin-left: .5rem; color: var(--blue); font-weight: 700; }
 .muted { color: var(--muted); }
 /* 超過 3 天沒人更新：整張卡變灰 */
-.card.stale { background: #1d2027 !important; border-color: #3a3f49; border-left-color: #5b6270; filter: grayscale(1); opacity: .78; }
+.card.stale { background: #1d2027 !important; border-color: #3a3f49; border-left-color: #5b6270; }
+.card.stale > :not(.lonely):not(.stale-tag) { filter: grayscale(1); opacity: .7; }
+/* 小房子保持彩色，才會被看到 */
+.lonely { display: flex; align-items: center; gap: .7rem; margin-top: .45rem; }
+.lonely svg { width: 3.4rem; flex: none; animation: sway 2.4s ease-in-out infinite; transform-origin: 50% 100%; }
+.lonely .tear { animation: tear 2.4s ease-in infinite; }
+.lonely span { position: relative; background: #fff4dc; color: #6b3d12; font-weight: 800; font-size: 1.05rem; padding: .3rem .8rem; border-radius: 1rem; }
+.lonely span::before { content: ""; position: absolute; left: -.45rem; top: 50%; margin-top: -.35rem; border: .35rem solid transparent; border-left: 0; border-right: .5rem solid #fff4dc; }
+@keyframes sway { 0%, 100% { transform: rotate(-5deg); } 50% { transform: rotate(5deg); } }
+@keyframes tear { 0% { transform: translateY(-2px); opacity: 0; } 25% { opacity: 1; } 100% { transform: translateY(9px); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .lonely svg, .lonely .tear { animation: none; } }
 .stale-tag { position: absolute; top: 0; right: 0; background: #5b6270; color: #fff; font-weight: 800; font-size: 1rem;
   padding: .25rem .8rem; border-radius: 0 .9rem 0 .7rem; }
 .card.stale .badge { margin-top: 1.6rem; }
