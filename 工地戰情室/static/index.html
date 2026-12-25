@@ -19,6 +19,7 @@
     <div class="pager" role="tablist" aria-label="切換頁面">
       <button type="button" class="pg on" data-page="0">① 工地總覽</button>
       <button type="button" class="pg" data-page="1">② 工班排程</button>
+      <button type="button" class="pg" data-page="2">③ 待選材料</button>
     </div>
     <button class="btn" id="btn-hold" type="button" title="按一下停在目前這頁，不自動切換">⏸ 停在這頁</button>
     <a class="btn" href="/edit">✏️ 編輯</a>
@@ -31,11 +32,11 @@
 <section class="page on" id="page-0" aria-label="工地總覽">
   <div class="summary" id="summary">
     <div class="sum-clock"><div id="clock-time">--:--</div><div id="clock-date"></div></div>
+    <div class="mat-pop" id="mat-pop" role="dialog" aria-label="選材期限明細" hidden></div>
   </div>
   <div class="p1">
     <main class="cards" id="cards"></main>
     <aside class="col" id="col-upcoming"></aside>
-    <aside class="col" id="col-mats"></aside>
   </div>
 </section>
 
@@ -50,10 +51,21 @@
   </div>
 </section>
 
+<!-- 第三頁：所有工地的選材 -->
+<section class="page" id="page-2" aria-label="待選材料">
+  <div class="gantt-wrap">
+    <div class="sec-head">
+      <h2>待選材料 <small id="mb-count"></small></h2>
+      <div class="legend"><span class="mb-key wait">待選</span><span class="mb-key ok">✓ 已選</span></div>
+    </div>
+    <div class="mb" id="mat-board"></div>
+  </div>
+</section>
+
 <!-- 點工地卡片打開的詳情 -->
 <div class="dt" id="dt" role="dialog" aria-modal="true" aria-label="工地詳情" hidden><div class="dt-box" id="dt-box" tabindex="-1"></div></div>
 
-<footer class="foot">每 60 秒自動更新 · 兩頁每 20 秒輪流 · 資料來源：公司內網 · <span id="gen"></span></footer>
+<footer class="foot">每 60 秒自動更新 · 三頁每 20 秒輪流 · 資料來源：公司內網 · <span id="gen"></span></footer>
 
 <script src="/common.js"></script>
 <script src="/dashboard.js"></script>

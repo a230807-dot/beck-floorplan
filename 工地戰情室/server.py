@@ -46,7 +46,7 @@ PIN_LOCK_MINUTES = 10
 SESSION_HOURS = 12
 STALE_DAYS = 3  # 超過幾天沒人更新，大螢幕卡片變灰
 
-APP_VERSION = "2026-12-25 工地詳情頁"  # 每次更新改這裡，編輯頁登入畫面和設定頁會顯示
+APP_VERSION = "2026-12-25 待選材料頁"  # 每次更新改這裡，編輯頁登入畫面和設定頁會顯示
 EDITORS = ["權鵬", "許珀源", "安安", "丁楚祐"]
 DEFAULT_STAGES = ["保護工程", "拆除", "水電", "泥作", "木工", "油漆", "系統櫃", "燈具安裝", "清潔", "驗收"]
 STAGE_STATUS = ["未開始", "進行中", "完成"]
@@ -534,7 +534,10 @@ def dashboard_data(conn):
                       "progress": a["progress"], "done": a["done"], "total": a["total"],
                       "current": a["current"], "next": a["next"],
                       "light": a["light"], "manual_light": a["manual_light"],
-                      "reasons": a["reasons"], "stale_days": stale_days})
+                      "reasons": a["reasons"], "stale_days": stale_days,
+                      "materials": [{"item": x["item"], "date": x["due_date"], "status": x["status"],
+                                     "days": (pd(x["due_date"]) - today).days if pd(x["due_date"]) else None}
+                                    for x in mats]})
         for s in stages:  # 未來 7 天（含今天）要進場的工種
             ps = pd(s["plan_start"])
             if s["status"] == "未開始" and ps and today <= ps <= week_end:

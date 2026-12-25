@@ -1,4 +1,4 @@
-// 大螢幕：每 60 秒抓最新資料；第一頁（工地總覽）和第二頁（工班排程）每 20 秒輪流
+// 大螢幕：每 60 秒抓最新資料；三頁（工地總覽／工班排程／待選材料）每 20 秒輪流
 // ※ 大螢幕不顯示任何金額、客戶電話與地址（伺服器端也不會送這些資料過來）
 const REFRESH_MS = 60000;
 const ROTATE_MS = 20000;
@@ -21,7 +21,7 @@ function renderSummary(s) {
   el.insertAdjacentHTML('beforeend',
     item('施工中', s.active, '案') +
     item('未來 7 天進場', s.upcoming_7d, '次', 'blue') +
-    item('選材逾期', s.mat_overdue, '項', s.mat_overdue ? 'bad' : '') +
+    `<button type="button" id="sum-mat" class="sum sum-btn ${s.mat_overdue ? 'bad' : ''}" aria-expanded="false" aria-controls="mat-pop"><span>選材逾期</span><b>${s.mat_overdue}</b><small>項 ▾</small></button>` +
     `<div class="sum sum-mini">${s.delayed ? `<span class="t-red">⛔ 延誤工序 ${s.delayed}</span>` : ''}${s.conflicts ? `<span class="t-orange">⚠ 工班撞期 ${s.conflicts}</span>` : ''}</div>`);
 }
 
@@ -40,7 +40,7 @@ function renderCards(cards) {
       ? `<b>${esc(c.next.name)}</b><span class="nx-date">${fmtD(c.next.plan_start)} 進場${c.next.days !== null ? `（${relDays(c.next.days)}）` : ''}</span>`
       : '<span class="muted">無</span>';
     const reasons = c.reasons.length
-      ? `<div class="reasons">${c.reasons.slice(0, 2).map(r => `<div>${esc(r)}</div>`).join('')}${c.reasons.length > 2 ? `<div class="more">…等 ${c.reasons.length} 項</div>` : ''}</div>` : '';
+      ? `<div class="reasons">${c.reasons.slice(0, 1).map(r => `<div><span>${esc(r)}</span>${c.reasons.length > 1 ? `<small>等 ${c.reasons.length} 項</small>` : ''}</div>`).join('')}</div>` : '';
     const stale = c.stale_days ? ' stale' : '';
     return `<article class="card ${c.light}${stale}" data-site="${c.id}" tabindex="0" role="button" aria-label="看 ${esc(c.name)} 詳情">
       ${c.stale_days ? `<span class="stale-tag">${c.stale_days} 天沒更新</span>` : ''}
@@ -61,12 +61,11 @@ function renderCards(cards) {
         <div class="bar"><i style="width:${c.progress}%"></i></div>
       </div>
       ${reasons}
-      <div class="card-go">點一下看詳情 ›</div>
     </article>`;
   }).join('');
 }
 
-// ── 右邊兩欄 ──
+// ── 右邊：未來 7 天進場 ──
 function colBox(id, cls, title, items, renderItem, emptyText) {
   document.getElementById(id).innerHTML = `<div class="al ${cls}">
     <h3><span>${title}</span><span class="cnt">${items.length}</span></h3>
@@ -79,10 +78,74 @@ function renderCols(a) {
       <div class="li-top"><span class="date">${fmtD(x.date)}</span><span class="tag ${x.missed ? 't-red' : 't-blue'}">${x.missed ? `應進場 ${-x.days} 天未開始` : relDays(x.days)}</span></div>
       <b>${esc(x.site)}</b><div class="site">${esc(x.stage)} · ${esc(x.crew || '工班未定')}</div></li>`,
     '未來 7 天沒有工班進場');
-  colBox('col-mats', 'al-materials', '🎨 選材期限', a.materials, x => `<li class="${x.days < 0 ? 'overdue' : ''}">
-      <div class="li-top"><span class="date">${fmtD(x.date)} 截止</span><span class="tag ${x.days < 0 ? 't-red' : x.days <= 3 ? 't-yellow' : ''}">${x.days < 0 ? `逾期 ${-x.days} 天` : relDays(x.days)}</span></div>
-      <b>${esc(x.item)}</b><div class="site">${esc(x.site)}</div></li>`,
-    '7 天內沒有要決定的選材');
+}
+
+// ── 摘要條「選材逾期」點開的小卡片 ──
+const matPop = { items: [], timer: null };
+
+function renderMatPop() {
+  const li = x => `<li class="${x.days < 0 ? 'overdue' : ''}">
+      <div class="li-top"><b>${esc(x.site)}</b><span class="tag ${x.days < 0 ? 't-red' : x.days <= 3 ? 't-yellow' : ''}">${x.days < 0 ? `逾期 ${-x.days} 天` : relDays(x.days)}</span></div>
+      <div class="li-top"><span>${esc(x.item)}</span><span class="site">${fmtD(x.date)} 截止</span></div></li>`;
+  const late = matPop.items.filter(x => x.days < 0), soon = matPop.items.filter(x => x.days >= 0);
+  document.getElementById('mat-pop').innerHTML = `<div class="al al-pop">
+    <h3><span class="t-red">已逾期 ${late.length} 項</span><button type="button" class="btn" data-pop-close aria-label="關閉">✕</button></h3>
+    ${late.length ? `<ul>${late.map(li).join('')}</ul>` : '<div class="none">沒有逾期的選材</div>'}
+    <h3 class="mt"><span class="t-yellow">7 天內到期 ${soon.length} 項</span></h3>
+    ${soon.length ? `<ul>${soon.map(li).join('')}</ul>` : '<div class="none">7 天內沒有要決定的選材</div>'}
+    <button type="button" class="btn pop-all" data-pop-all>看全部待選材料 ›</button></div>`;
+}
+
+function placeMatPop() {
+  const btn = document.getElementById('sum-mat'), pop = document.getElementById('mat-pop');
+  if (!btn || pop.hidden) return;
+  btn.setAttribute('aria-expanded', 'true');
+  pop.style.left = Math.max(0, Math.min(btn.offsetLeft, pop.parentElement.clientWidth - pop.offsetWidth)) + 'px';
+  pop.style.top = btn.offsetTop + btn.offsetHeight + 8 + 'px';
+}
+
+function toggleMatPop(open) {
+  const pop = document.getElementById('mat-pop');
+  if (pop.hidden === !open) return;
+  pop.hidden = !open;
+  document.getElementById('sum-mat')?.setAttribute('aria-expanded', String(open));
+  if (open) { renderMatPop(); placeMatPop(); }
+  clearTimeout(matPop.timer);
+  if (open) matPop.timer = setTimeout(() => toggleMatPop(false), 60000); // 忘了關：1 分鐘後自動關，繼續輪播
+  restartRotate();
+}
+
+document.addEventListener('click', e => {
+  if (e.target.closest('#sum-mat')) return toggleMatPop(document.getElementById('mat-pop').hidden);
+  if (e.target.closest('[data-pop-all]')) { toggleMatPop(false); return showPage(2); }
+  if (e.target.closest('[data-pop-close]') || !e.target.closest('#mat-pop')) toggleMatPop(false);
+});
+document.addEventListener('keydown', e => { if (e.key === 'Escape') toggleMatPop(false); });
+window.addEventListener('resize', placeMatPop);
+
+// ── 第三頁：待選材料 ──
+function renderMatBoard(cards) {
+  const isWait = m => m.status === '待客戶決定';
+  const sites = cards.map(c => {
+    const mats = c.materials || [];
+    const wait = mats.filter(isWait);
+    const dates = wait.map(m => m.date).filter(Boolean).sort();
+    return { c, mats: [...wait, ...mats.filter(m => !isWait(m))], wait: wait.length, first: dates[0] || '9999' };
+  });
+  // 還有待選的排前面、期限最急的最前面；都選好的在後面；沒填的最後
+  const rank = x => (x.wait ? 0 : x.mats.length ? 1 : 2);
+  sites.sort((a, b) => rank(a) - rank(b) || a.first.localeCompare(b.first) || a.c.id - b.c.id);
+  const total = sites.reduce((n, x) => n + x.wait, 0);
+  document.getElementById('mb-count').textContent = `${sites.filter(x => x.wait).length} 個工地、共 ${total} 項待選`;
+  const chip = m => {
+    if (!isWait(m)) return `<span class="mb-chip ok">✓ ${esc(m.item)}<small>${esc(m.status)}</small></span>`;
+    const when = m.days === null ? '未定期限' : m.days < 0 ? `逾期 ${-m.days} 天` : `${fmtD(m.date)} 前`;
+    return `<span class="mb-chip wait${m.days !== null && m.days < 0 ? ' late' : ''}">${esc(m.item)}<small>${when}</small></span>`;
+  };
+  document.getElementById('mat-board').innerHTML = sites.map(x => `<div class="mb-row">
+      <button type="button" class="mb-site" data-open-site="${x.c.id}">${esc(x.c.name)}<small class="${x.wait ? 't-red' : x.mats.length ? 't-green' : ''}">${x.wait ? `待選 ${x.wait} 項` : x.mats.length ? '全部選好' : '還沒填選材'}</small></button>
+      <div class="mb-chips">${x.mats.map(chip).join('') || '<span class="muted">到編輯頁「客戶選材待辦」新增</span>'}</div>
+    </div>`).join('') || '<div class="empty">目前沒有進行中的工地</div>';
 }
 
 function renderGantt(g, siteOrder) {
@@ -147,6 +210,9 @@ async function refresh() {
     renderSummary(data.summary);
     renderCards(data.cards);
     renderCols(data.alerts);
+    renderMatBoard(data.cards);
+    matPop.items = data.alerts.materials;
+    if (!document.getElementById('mat-pop').hidden) { renderMatPop(); placeMatPop(); }
     renderGantt(data.gantt, data.site_order);
     renderUrl(data.urls);
     lastOk = new Date();
@@ -276,13 +342,18 @@ function bumpIdle() {
   if (detail.id) detail.idle = setTimeout(() => (document.fullscreenElement ? closeDetail() : bumpIdle()), IDLE_CLOSE_MS);
 }
 
+function openSiteDetail(id) {
+  detail.opened = true;
+  location.hash = `site-${id}`;
+}
+
 function openCard(e) {
   const card = e.target.closest('.card[data-site]');
   if (!card) return;
   e.preventDefault();
-  detail.opened = true;
-  location.hash = `site-${card.dataset.site}`;
+  openSiteDetail(card.dataset.site);
 }
+document.getElementById('mat-board').addEventListener('click', e => { const b = e.target.closest('[data-open-site]'); if (b) openSiteDetail(b.dataset.openSite); });
 document.getElementById('cards').addEventListener('click', openCard);
 document.getElementById('cards').addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') openCard(e); });
 document.getElementById('dt').addEventListener('click', e => { if (e.target.id === 'dt' || e.target.closest('[data-close]')) closeDetail(); });
@@ -290,7 +361,7 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape' && detail.id)
 ['pointermove', 'pointerdown', 'keydown', 'wheel', 'touchmove'].forEach(t => document.addEventListener(t, bumpIdle, { passive: true }));
 window.addEventListener('hashchange', syncDetail);
 
-// ── 兩頁輪播 ──
+// ── 三頁輪播 ──
 const rot = { page: 0, hold: false, timer: null };
 try { rot.hold = localStorage.getItem('hold') === '1'; } catch (e) { /* 無痕模式 */ }
 
@@ -307,11 +378,11 @@ function restartRotate() {
   bar.classList.remove('run');
   document.getElementById('btn-hold').classList.toggle('on', rot.hold);
   document.getElementById('btn-hold').textContent = rot.hold ? '▶ 恢復輪播' : '⏸ 停在這頁';
-  if (rot.hold || detail.id) return; // 正在看工地詳情時也不換頁
+  if (rot.hold || detail.id || !document.getElementById('mat-pop').hidden) return; // 正在看詳情或明細時也不換頁
   void bar.offsetWidth; // 讓進度條動畫重新開始
   bar.style.setProperty('--dur', ROTATE_MS + 'ms');
   bar.classList.add('run');
-  rot.timer = setTimeout(() => showPage((rot.page + 1) % 2), ROTATE_MS);
+  rot.timer = setTimeout(() => showPage((rot.page + 1) % 3), ROTATE_MS);
 }
 
 document.querySelectorAll('.pg').forEach(b => b.addEventListener('click', () => showPage(+b.dataset.page)));
@@ -320,7 +391,7 @@ document.getElementById('btn-hold').addEventListener('click', () => {
   try { localStorage.setItem('hold', rot.hold ? '1' : '0'); } catch (e) { /* 無痕模式 */ }
   restartRotate();
 });
-try { const p = new URLSearchParams(location.search).get('page'); if (p === '2') rot.page = 1; } catch (e) { /* 舊瀏覽器 */ }
+try { const p = new URLSearchParams(location.search).get('page'); if (p === '2' || p === '3') rot.page = +p - 1; } catch (e) { /* 舊瀏覽器 */ }
 
 document.getElementById('btn-fs').addEventListener('click', () => {
   if (document.fullscreenElement) document.exitFullscreen();
