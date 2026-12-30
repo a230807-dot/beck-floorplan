@@ -1,5 +1,5 @@
 // 編輯頁
-const state = { info: null, sites: [], crews: [], current: null, detail: null, creating: false };
+const state = { info: null, sites: [], crews: [], current: null, detail: null, creating: false, ym: null };
 const $ = s => document.querySelector(s);
 const LIGHT_OPTS = [['', '自動判斷'], ['green', '🟢 綠'], ['yellow', '🟡 黃'], ['red', '🔴 紅']];
 
@@ -40,6 +40,7 @@ let loginWaiters = [];
 // common.js 的 api() 遇到 401 會呼叫這裡：把密碼畫面蓋上來
 function onAuthNeeded() {
   if (!$('#login').hidden) return;
+  $('#dlg').close(); // 視窗會蓋住密碼畫面
   $('#login').hidden = false;
   $('#login-msg').textContent = state.info ? '登入已過期，請重新輸入密碼' : '';
   setTimeout(() => $('#pin').focus(), 50);
@@ -160,6 +161,7 @@ function renderSiteList() {
 }
 
 async function openSite(id, keepScroll) {
+  if (id !== state.current) state.ym = null; // 換工地：日曆回到這個月
   state.current = id;
   state.creating = false;
   const y = window.scrollY;
@@ -265,17 +267,18 @@ function renderDetail() {
     <div class="actions"><button class="btn primary" type="button" id="btn-save-texts">💾 儲存注意事項與施工內容</button></div>
   </section>
 
+  <section class="sec" id="cal-sec">${calendarHtml()}</section>
+
   <section class="sec">
-    <div class="sec-title"><h2>🔧 工序</h2><span class="hint">按「✓ 完成」會把這項改成完成，下一項自動變「進行中」。按住左邊的 ⠿ 可以拖拉排序。改欄位後離開欄位就會自動儲存。</span></div>
-    <div class="stage-head"><span>順序</span><span>工序</span><span>狀態</span><span>工班</span><span>預計進場</span><span>預計完成</span><span></span></div>
+    <div class="sec-title"><h2>🔧 工序清單</h2><span class="hint">改名稱、工班、狀態或順序。按「進行中」會記今天開工，按「✓ 完成」會記今天完工；下一項要真的進場再按「進行中」。按住左邊的 ⠿ 可以拖拉排序。</span></div>
+    <div class="stage-head"><span>順序</span><span>工序</span><span>狀態</span><span>工班</span><span>預排日期</span><span></span></div>
     <div id="stages">${stages.map((st, i) => `
-      <div class="stage s-${st.status === '完成' ? 'done' : st.status === '進行中' ? 'doing' : 'todo'}${st.delayed ? ' late' : ''}${st.conflict ? ' clash' : ''}" data-stage="${st.id}">
+      <div class="stage s-${st.status === '完成' ? 'done' : st.status === '進行中' ? 'doing' : 'todo'}${st.status !== '完成' && Cal.word(st) ? ' late' : ''}${st.conflict ? ' clash' : ''}" data-stage="${st.id}">
         <div class="seq"><span class="grip" data-grip title="按住拖拉，調整順序">⠿</span><button type="button" data-move="-1" ${i === 0 ? 'disabled' : ''} aria-label="上移">▲</button><button type="button" data-move="1" ${i === stages.length - 1 ? 'disabled' : ''} aria-label="下移">▼</button></div>
-        <div class="c-name"><input data-sf="name" data-fk="st-${st.id}-name" value="${esc(st.name)}" aria-label="工序名稱">${st.delayed ? '<span class="flag">⛔ 已過預計完成日</span>' : ''}</div>
+        <div class="c-name"><input data-sf="name" data-fk="st-${st.id}-name" value="${esc(st.name)}" aria-label="工序名稱">${st.status !== '完成' && Cal.word(st) ? `<span class="flag">⛔ ${Cal.word(st)}</span>` : ''}</div>
         <div class="c-st seg">${state.info.stage_status.map(v => `<button type="button" data-v="${v}" class="${st.status === v ? 'on' : ''}">${v}</button>`).join('')}</div>
         <div class="c-crew"><input class="crew-in" data-sf="crew" data-fk="st-${st.id}-crew" list="crew-list" placeholder="工班名稱" value="${esc(st.crew)}" aria-label="工班">${st.conflict ? '<span class="flag">⚠ 這個工班同時段排了別的工地</span>' : ''}</div>
-        <div class="c-ps"><span class="mini">預計進場</span><input type="date" data-sf="plan_start" data-fk="st-${st.id}-ps" value="${esc(st.plan_start)}"></div>
-        <div class="c-pe"><span class="mini">預計完成</span><input type="date" data-sf="plan_end" data-fk="st-${st.id}-pe" value="${esc(st.plan_end)}"></div>
+        <div class="c-plan"><button type="button" class="btn" data-open-ev="${st.id}">${st.due ? `📅 ${Cal.md(st.due_start)}–${Cal.md(st.due)}` : '＋ 排日期'}</button></div>
         <div class="c-act" style="display:flex;gap:6px">
           ${st.status !== '完成' ? '<button type="button" class="btn go" data-done style="flex:1">✓ 完成</button>' : '<span style="flex:1"></span>'}
           <button type="button" class="btn icon danger" data-del-stage aria-label="刪除工序">🗑</button>
@@ -378,6 +381,17 @@ function bind() {
   D.addEventListener('click', async e => {
     const t = e.target;
     try {
+      // 排工日曆
+      const calGo = t.closest('[data-cal-go]'), evEl = t.closest('[data-ev]') || t.closest('[data-open-ev]');
+      if (calGo) {
+        const k = +calGo.dataset.calGo;
+        state.ym = k ? Cal.shift(state.ym || Cal.ymOf(state.detail.today), k) : null;
+        $('#cal-sec').innerHTML = calendarHtml();
+        return $(`#cal-sec [data-cal-go="${k}"]`).focus({ preventScroll: true });
+      }
+      if (evEl) return openStage(+(evEl.dataset.ev || evEl.dataset.openEv));
+      if (t.closest('[data-plan-stage]')) return openAdd(Cal.num(state.detail.today), null, +t.closest('[data-plan-stage]').dataset.planStage);
+      if (t.closest('.cal-day') && !$('#dlg').open && !state.dragged) return openAdd(+t.closest('.cal-day').dataset.d);
       // 狀態燈
       if (t.closest('.lights button')) {
         t.closest('.lights').querySelectorAll('button').forEach(b => b.classList.toggle('on', b === t.closest('button')));
@@ -445,7 +459,7 @@ function bind() {
       if (stageEl) {
         const sid = stageEl.dataset.stage;
         if (t.closest('[data-done]')) {
-          await write('POST', `/api/stages/${sid}/done`, {}, '已完成，下一個工序開始！');
+          await write('POST', `/api/stages/${sid}/done`, {}, '已完成，記下今天完工');
           return reload();
         }
         if (t.closest('.seg button')) {
@@ -515,6 +529,9 @@ function bind() {
   });
 
   D.addEventListener('pointerdown', startStageDrag);
+  D.addEventListener('pointerdown', startDayDrag);
+  $('#dlg').addEventListener('submit', submitDlg);
+  $('#dlg').addEventListener('click', clickDlg);
 
   // 欄位改完就自動存
   D.addEventListener('change', async e => {
@@ -553,6 +570,138 @@ function bind() {
       reload(); // 失敗就把畫面還原成資料庫裡的值
     }
   });
+}
+
+// ── 排工日曆 ──
+function calendarHtml() {
+  const { site: s, stages, today } = state.detail;
+  const ym = state.ym || Cal.ymOf(today);
+  const left = stages.filter(x => !x.start && x.status !== '完成');
+  return `<div class="cal-bar"><h2 style="margin:0">📅 排工日曆</h2>${Cal.nav(ym)}</div>
+    ${Cal.alerts(stages, { goal: s.end_date, today })}${Cal.legend(false)}
+    ${Cal.month({ events: stages, goals: [{ site: s.name, date: s.end_date }], today, ym, pick: true })}
+    ${left.length ? `<div class="unplanned"><b>還沒排日期：</b>${left.map(x => `<button type="button" class="btn small" data-plan-stage="${x.id}">＋ ${esc(x.name)}</button>`).join('')}</div>` : ''}
+    <p class="hint">點日期可以排工，按住滑鼠拖過幾天可以一次選好日期；點色條可以記開工、完工。前面的工種延誤，後面的預排日期不會自動改。</p>`;
+}
+
+function dlg(html) {
+  const d = $('#dlg');
+  d.innerHTML = html;
+  if (!d.open) d.showModal();
+}
+
+function needEditor() { // 視窗打開後就點不到「修改人」，所以先確認
+  try { return editor(); } catch (e) { toast(e.message, true); return null; }
+}
+
+function openAdd(from, to, stageId) {
+  if (!needEditor()) return;
+  const { site, stages } = state.detail;
+  const left = stages.filter(x => !x.plan_start && !x.plan_end && x.status !== '完成');
+  const leftNames = left.map(x => x.name);
+  const others = [...new Set([...stages.map(x => x.name), ...state.info.default_stages, ...TRADES])].filter(n => n !== '其他' && !leftNames.includes(n));
+  const sel = left.find(x => x.id === stageId) || left[0];
+  const opt = n => `<option ${sel && n === sel.name ? 'selected' : ''}>${esc(n)}</option>`;
+  dlg(`<form id="f-add"><h2>＋ 排工｜${esc(site.name)}</h2>
+    <label>工種<select name="name">${left.length ? `<optgroup label="還沒排日期的">${[...new Set(leftNames)].map(opt).join('')}</optgroup>` : ''}
+      <optgroup label="其他（或再進場一次）">${others.map(opt).join('')}<option value="__new__">自己輸入…</option></optgroup></select></label>
+    <label id="add-new" hidden>工種名稱<input name="custom" placeholder="例如：防水"></label>
+    <label>師傅／工班<input name="crew" list="crew-list" placeholder="點一下從名單選，或直接打字" autocomplete="off" value="${esc(sel ? sel.crew : '')}"></label>
+    <div class="two"><label>幾號開始<input type="date" name="plan_start" value="${Cal.iso(from)}" required></label>
+      <label>幾號結束<input type="date" name="plan_end" value="${Cal.iso(to ?? from)}" required></label></div>
+    <div class="err" role="alert"></div>
+    <div class="acts"><button class="btn primary" value="next">存檔，排下一個工種</button><button class="btn" value="close">存檔並關閉</button><button class="btn" type="button" data-x>取消</button></div></form>`);
+  $('#dlg select').addEventListener('change', e => {
+    $('#add-new').hidden = e.target.value !== '__new__';
+    const st = left.find(x => x.name === e.target.value);
+    $('#dlg [name=crew]').value = st ? st.crew : '';
+  });
+}
+
+function openStage(id) {
+  const e = state.detail.stages.find(x => x.id === id), today = state.detail.today;
+  if (!e || !needEditor()) return;
+  const planned = !!(e.plan_start || e.plan_end);
+  const real = e.status === '未開始' ? '還沒開工'
+    : `${e.actual_start ? Cal.md(e.actual_start) : '沒記錄'}–${e.status === '進行中' ? '施工中' : e.actual_end ? Cal.md(e.actual_end) : '沒記錄'}`;
+  const diff = !planned || (e.status === '完成' && !e.actual_end) ? '—' : Cal.word(e) || '沒有延誤';
+  dlg(`<h2>${esc(e.name)}・${esc(e.crew || '工班未定')}</h2>
+    <div class="box cmp"><div><span>預排</span><b>${planned ? `${Cal.md(e.due_start)}–${Cal.md(e.due)}` : '還沒排'}</b></div><div><span>實際</span><b>${real}</b></div>
+      <div><span>差異</span><b style="color:${Cal.word(e) ? '#fca5a5' : '#86efac'}">${diff}</b></div></div>
+    ${e.status === '完成' ? '' : `<form class="box" id="${e.status === '未開始' ? 'f-start' : 'f-done'}"><label>${e.status === '未開始' ? '哪天開工' : '哪天完工'}<input type="date" name="d" value="${today}" max="${today}" required></label><button class="btn go">${e.status === '未開始' ? '▶ 開工' : '✓ 完工'}</button></form>`}
+    ${e.status === '未開始' ? '' : `<form class="box" id="f-real"><h3>記錯了？修改實際日期</h3><div class="two"><label>開工<input type="date" name="actual_start" value="${esc(e.actual_start)}" max="${today}"></label>${e.status === '完成' ? `<label>完工<input type="date" name="actual_end" value="${esc(e.actual_end)}" max="${today}"></label>` : ''}</div><button class="btn">儲存</button></form>`}
+    <form class="box" id="f-plan"><h3>${planned ? '🔒 預排（要改請寫原因）' : '📅 排日期'}</h3>
+      <div class="two"><label>開始<input type="date" name="plan_start" value="${esc(e.due_start)}" required></label><label>結束<input type="date" name="plan_end" value="${esc(e.due)}" required></label></div>
+      ${planned ? '<label>原因<input name="reason" placeholder="例如：客戶變更設計"></label>' : ''}<button class="btn">${planned ? '修改預排' : '存檔'}</button>
+      ${e.changes.map(c => `<div class="hint" style="margin-top:6px">${esc(c.ts)} ${esc(c.editor)}：${esc(c.detail)}（${esc(c.reason)}）</div>`).join('')}</form>
+    <form class="box" id="f-crew"><label>師傅／工班<input name="crew" list="crew-list" value="${esc(e.crew)}" autocomplete="off"></label><button class="btn">儲存工班</button></form>
+    <div class="err" role="alert"></div><button class="btn" type="button" data-x>關閉</button>`);
+  $('#dlg').dataset.id = id;
+}
+
+function clickDlg(e) {
+  if (e.target.closest('[data-x]')) $('#dlg').close();
+}
+
+async function submitDlg(e) {
+  e.preventDefault();
+  const kind = e.target.id, f = Object.fromEntries(new FormData(e.target));
+  const next = e.submitter && e.submitter.value === 'next';
+  const btns = $('#dlg').querySelectorAll('button');
+  const siteId = state.current, url = `/api/stages/${$('#dlg').dataset.id}`;
+  btns.forEach(b => (b.disabled = true)); // 避免連按兩下存兩次
+  try {
+    if (kind === 'f-add') {
+      const name = f.name === '__new__' ? f.custom.trim() : f.name;
+      await write('POST', `/api/sites/${siteId}/schedule`, { name, crew: f.crew, plan_start: f.plan_start, plan_end: f.plan_end }, `已排「${name}」`);
+      state.ym = Cal.ymOf(f.plan_start);
+    } else {
+      const [body, msg] = {
+        'f-start': [{ status: '進行中', actual_start: f.d }, '已記錄開工'],
+        'f-done': [{ status: '完成', actual_end: f.d }, '已記錄完工'],
+      }[kind] || [f, '已儲存'];
+      await write('PUT', url, body, msg);
+    }
+  } catch (err) {
+    btns.forEach(b => (b.disabled = false));
+    const box = $('#dlg .err');
+    if (box) { box.textContent = err.message; box.scrollIntoView({ block: 'nearest' }); }
+    return;
+  }
+  $('#dlg').close();
+  await reload();
+  if (next) {
+    const d = Cal.num(f.plan_end) + 1;
+    openAdd(d);
+  }
+}
+
+// 滑鼠按住拖過幾天，一次選好日期範圍（手機用點的）
+function startDayDrag(e) {
+  const day = e.target.closest('.cal-day');
+  if (!day || e.pointerType !== 'mouse' || e.button !== 0) return;
+  const from = +day.dataset.d;
+  let to = from;
+  const show = on => document.querySelectorAll('#cal-sec .cal-day').forEach(x =>
+    x.classList.toggle('sel', on && +x.dataset.d >= Math.min(from, to) && +x.dataset.d <= Math.max(from, to)));
+  const move = ev => {
+    const el = document.elementsFromPoint(ev.clientX, ev.clientY).find(x => x.classList.contains('cal-day'));
+    if (el && +el.dataset.d !== to) { to = +el.dataset.d; show(true); }
+  };
+  const end = ev => {
+    window.removeEventListener('pointermove', move);
+    window.removeEventListener('pointerup', end);
+    window.removeEventListener('pointercancel', end);
+    show(false);
+    if (ev.type !== 'pointerup' || to === from) return; // 只點一天：交給 click
+    state.dragged = true;
+    setTimeout(() => (state.dragged = false), 0);
+    openAdd(Math.min(from, to), Math.max(from, to));
+  };
+  show(true);
+  window.addEventListener('pointermove', move);
+  window.addEventListener('pointerup', end);
+  window.addEventListener('pointercancel', end);
 }
 
 // ── 拖拉調整工序順序（滑鼠、觸控都可以）──

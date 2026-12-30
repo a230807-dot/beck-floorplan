@@ -1,8 +1,7 @@
-// 大螢幕：每 60 秒抓最新資料；三頁（工地總覽／工班排程／待選材料）每 20 秒輪流
+// 大螢幕：每 60 秒抓最新資料；三頁（工地總覽／排工日曆／待選材料）每 20 秒輪流
 // ※ 大螢幕不顯示任何金額、客戶電話與地址（伺服器端也不會送這些資料過來）
 const REFRESH_MS = 60000;
 const ROTATE_MS = 20000;
-const SITE_COLORS = ['#3b82f6', '#8b5cf6', '#14b8a6', '#ec4899', '#f59e0b', '#06b6d4', '#84cc16', '#a855f7', '#0ea5e9', '#f43f5e'];
 let lastOk = null;
 
 function tickClock() {
@@ -47,7 +46,7 @@ function renderCards(cards) {
   el.innerHTML = cards.map(c => {
     const cur = c.current.length
       ? c.current.map(s => `${esc(s.name)}${s.crew ? `<small>（${esc(s.crew)}）</small>` : ''}`).join('、')
-      : (c.done === c.total && c.total ? '全部完成' : '尚未開工');
+      : (c.done === c.total && c.total ? '全部完成' : c.done ? '等下一個工種進場' : '尚未開工');
     const nx = c.next
       ? `<b>${esc(c.next.name)}</b><span class="nx-date">${fmtD(c.next.plan_start)} 進場${c.next.days !== null ? `（${relDays(c.next.days)}）` : ''}</span>`
       : '<span class="muted">無</span>';
@@ -161,52 +160,48 @@ function renderMatBoard(cards) {
     </div>`).join('') || '<div class="empty">目前沒有進行中的工地</div>';
 }
 
-function renderGantt(g, siteOrder) {
-  const el = document.getElementById('gantt');
-  const start = new Date(g.start + 'T00:00:00');
-  const days = g.days;
-  const dayInfo = [];
-  for (let i = 0; i < days; i++) {
-    const d = new Date(start); d.setDate(d.getDate() + i);
-    dayInfo.push({ d, we: d.getDay() === 0 || d.getDay() === 6, wk: d.getDay() === 1 && i > 0 });
-  }
-  const colorOf = id => SITE_COLORS[Math.max(0, siteOrder.indexOf(id)) % SITE_COLORS.length];
-  const head = dayInfo.map((x, i) => `<div class="g-day${x.we ? ' we' : ''}${i === 0 ? ' today' : ''}${x.wk ? ' wk' : ''}">
-      ${x.d.getDate() === 1 || i === 0 ? (x.d.getMonth() + 1) + '/' : ''}${x.d.getDate()}<br>${WD[x.d.getDay()]}</div>`).join('');
-  const bg = `<div class="g-bg">${dayInfo.map((x, i) => `<i class="${x.we ? 'we' : ''}${i === 0 ? ' today' : ''}${x.wk ? ' wk' : ''}"></i>`).join('')}</div>`;
-  const dayIdx = s => Math.round((new Date(s + 'T00:00:00') - start) / 86400000);
+// ── 第二頁：所有工地的排工日曆 ──
+const cal = { data: null, today: '', ym: null, who: '' }; // ym 空的＝跟著今天走
 
-  if (!g.rows.length) {
-    el.innerHTML = '<div class="g-empty">未來 4 週還沒有排工班。到編輯頁幫工序填上「工班」和「預計進場/完成日」就會出現在這裡。</div>';
-    return;
-  }
-  const rows = g.rows.map(r => {
-    // 分道：重疊的工作往下排
-    const lanes = [];
-    const placed = r.bars.map(b => {
-      const s = dayIdx(b.start), e = dayIdx(b.end);
-      const cs = Math.max(0, s), ce = Math.min(days - 1, e);
-      let lane = lanes.findIndex(endAt => endAt < cs);
-      if (lane === -1) { lane = lanes.length; lanes.push(ce); } else lanes[lane] = ce;
-      return { b, s, e, cs, ce, lane };
-    });
-    const h = Math.max(1, lanes.length) * 2.2 + 0.5;
-    const bars = placed.map(p => {
-      const left = p.cs / days * 100, width = (p.ce - p.cs + 1) / days * 100;
-      const cls = `g-bar${p.b.conflict ? ' bad' : ''}${p.s < 0 ? ' cut-l' : ''}${p.e > days - 1 ? ' cut-r' : ''}`;
-      const tip = `${p.b.site}｜${p.b.stage}｜${fmtD(p.b.start)} ~ ${fmtD(p.b.end)}${p.b.conflict ? '｜撞期！' : ''}`;
-      const short = p.b.site.replace('【範例】', '');
-      return `<div class="${cls}" title="${esc(tip)}" style="left:calc(${left}% + 2px);width:calc(${width}% - 4px);top:${p.lane * 2.2 + 0.25}rem;background:${colorOf(p.b.site_id)}">${p.b.conflict ? '⚠ ' : ''}${esc(short)}・${esc(p.b.stage)}</div>`;
-    }).join('');
-    return `<div class="g-row">
-      <div class="g-label${r.conflict ? ' bad' : ''}">${r.conflict ? '⚠ ' : ''}${esc(r.crew)}${r.conflict ? '<small>同時排兩個工地</small>' : ''}</div>
-      <div class="g-track" style="height:${h}rem">${bg}${bars}</div>
-    </div>`;
-  }).join('');
-  el.innerHTML = `<div class="g-inner">
-    <div class="g-head"><div class="g-label" style="color:var(--muted);font-weight:400">工班</div><div class="g-days">${head}</div></div>
-    ${rows}</div>`;
+function renderCalendar() {
+  if (!cal.data) return;
+  const { events, goals } = cal.data;
+  const now = Cal.ymOf(cal.today), ym = cal.ym || now;
+  const crews = [...new Set(events.map(e => e.crew.trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'zh-Hant'));
+  if (!crews.includes(cal.who)) cal.who = '';
+  document.getElementById('cal-head').innerHTML = `<div class="cal-bar"><h2>排工日曆 <small>所有工地</small></h2>
+      <select id="cal-who" aria-label="只看某位師傅"><option value="">全部師傅</option>${crews.map(c => `<option ${c === cal.who ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select>
+      ${Cal.nav(ym)}</div>
+    ${Cal.alerts(events, { all: true, today: cal.today, max: 5 })}${Cal.legend(true)}`;
+  const box = document.getElementById('cal-body'), y = box.scrollTop;
+  box.innerHTML = Cal.month({ events, goals, today: cal.today, ym, all: true, who: cal.who, extend: ym.join() === now.join() });
+  box.scrollTop = y;
 }
+
+// 工地多、一個畫面放不下時，直接停在這一週
+function calToNow() {
+  const box = document.getElementById('cal-body'), wk = box.querySelector('.cal-week.now');
+  if (wk) box.scrollTop = wk.offsetTop - box.querySelector('.cal-wd').offsetHeight;
+}
+
+document.getElementById('page-1').addEventListener('click', e => {
+  const go = e.target.closest('[data-cal-go]'), ev = e.target.closest('[data-ev]');
+  if (ev) return openSiteDetail(ev.dataset.evSite);
+  if (!go) return;
+  const k = +go.dataset.calGo;
+  cal.ym = k ? Cal.shift(cal.ym || Cal.ymOf(cal.today), k) : null;
+  renderCalendar();
+  if (!cal.ym || cal.ym.join() === Cal.ymOf(cal.today).join()) calToNow();
+  else document.getElementById('cal-body').scrollTop = 0;
+  restartRotate();
+});
+document.getElementById('page-1').addEventListener('change', e => {
+  if (e.target.id !== 'cal-who') return;
+  cal.who = e.target.value;
+  renderCalendar();
+  restartRotate();
+});
+document.getElementById('page-1').addEventListener('wheel', () => restartRotate(), { passive: true });
 
 function renderUrl(urls) {
   const el = document.getElementById('url');
@@ -226,7 +221,11 @@ async function refresh() {
     renderMatBoard(data.cards);
     matPop.items = data.alerts.materials;
     if (!document.getElementById('mat-pop').hidden) { renderMatPop(); placeMatPop(); }
-    renderGantt(data.gantt, data.site_order);
+    const firstCal = !cal.data;
+    cal.data = data.calendar;
+    cal.today = data.today;
+    if (document.activeElement?.id !== 'cal-who') renderCalendar(); // 正在選師傅時先不重畫
+    if (firstCal) calToNow();
     renderUrl(data.urls);
     lastOk = new Date();
     sync.classList.remove('bad');
@@ -242,19 +241,13 @@ async function refresh() {
 const IDLE_CLOSE_MS = 180000; // 大螢幕全螢幕時，3 分鐘沒人動就自動回總覽
 const detail = { id: null, idle: null, opened: false };
 
-const fmtMD = s => { const [, m, d] = s.split('-'); return `${+m}/${+d}`; };
-
 function siteGantt(stages, today) {
-  const DAY = 86400000, num = s => Math.round(Date.parse(s + 'T00:00:00Z') / DAY);
-  const rows = stages.map(s => {
-    let a = s.plan_start || s.plan_end, b = s.plan_end || s.plan_start;
-    if (a > b) [a, b] = [b, a];
-    return { s, a, b };
-  });
+  const DAY = 86400000, num = Cal.num;
+  const rows = stages.map(s => ({ s, a: s.start, b: s.end }));
   const dated = rows.filter(r => r.a);
-  const cls = s => s.late ? 'late' : s.status === '完成' ? 'done' : s.status === '進行中' ? 'doing' : 'todo';
-  const label = r => `<div class="sg-label"><b>${esc(r.s.name)}</b><span class="sg-st ${cls(r.s)}">${r.s.late ? '延誤' : esc(r.s.status)}</span>
-      <small>${esc(r.s.crew || '工班未定')}${r.a ? `・${fmtMD(r.a)}${r.b !== r.a ? '–' + fmtMD(r.b) : ''}` : ''}</small>${r.s.conflict ? '<small class="t-orange">⚠ 工班撞期</small>' : ''}</div>`;
+  const cls = s => s.status !== '完成' && Cal.word(s) ? 'late' : Cal.CLS[s.status];
+  const label = r => `<div class="sg-label"><b>${esc(r.s.name)}</b><span class="sg-st ${cls(r.s)}">${cls(r.s) === 'late' ? Cal.word(r.s) : esc(r.s.status)}</span>
+      <small>${esc(r.s.crew || '工班未定')}${r.s.due ? `・預排 ${Cal.md(r.s.due_start)}–${Cal.md(r.s.due)}` : ''}${r.s.status === '完成' && r.s.delay ? `・晚 ${r.s.delay} 天` : ''}</small>${r.s.conflict ? '<small class="t-orange">⚠ 工班撞期</small>' : ''}</div>`;
   if (!dated.length) {
     return `<div class="sg">${rows.map(r => `<div class="sg-row nodate">${label(r)}<div class="sg-track"><span class="sg-none">日期還沒排</span></div></div>`).join('') || '<div class="muted">還沒有工序</div>'}</div>`;
   }
@@ -273,7 +266,7 @@ function siteGantt(stages, today) {
     (inRange ? `<i class="now" style="left:${pos(t)}%;width:${100 / n}%"></i>` : '');
   return `<div class="sg"><div class="sg-row sg-head"><div class="sg-label"></div><div class="sg-track">${ticks.map(k => `<span class="${k.we ? 'we' : ''}" style="left:${k.left}%;width:${k.w}%">${k.text}</span>`).join('')}</div></div>
     ${rows.map(r => `<div class="sg-row${r.a ? '' : ' nodate'}">${label(r)}<div class="sg-track">${bg}${r.a
-      ? `<div class="sg-bar ${cls(r.s)}" title="${esc(r.s.name)} ${fmtD(r.a)} ~ ${fmtD(r.b)}" style="left:${pos(num(r.a))}%;width:${(num(r.b) - num(r.a) + 1) / n * 100}%"></div>`
+      ? `<div class="sg-bar ${Cal.CLS[r.s.status]}" title="${esc(r.s.name)} ${fmtD(r.a)} ~ ${fmtD(r.b)}" style="left:${pos(num(r.a))}%;width:${(num(r.b) - num(r.a) + 1) / n * 100}%;background:${Cal.paint(r.s, num(r.a), num(r.b), today).bg}"></div>`
       : '<span class="sg-none">日期還沒排</span>'}</div></div>`).join('')}</div>`;
 }
 
@@ -302,7 +295,7 @@ function renderDetail(d) {
     ${a.reasons.length ? `<section class="dt-sec"><h3>🔔 目前要處理</h3><ul class="dt-reasons">${a.reasons.map(r => `<li>${esc(r)}</li>`).join('')}</ul></section>` : ''}
     <section class="dt-sec"><h3>🛠 施工內容</h3>${text(s.scope, '還沒填。到編輯頁「注意事項與施工內容」填寫。')}</section>
     <section class="dt-sec"><h3>📅 工序甘特圖</h3>
-      <div class="legend"><span class="lg sg-bar-c done"></span>完成<span class="lg sg-bar-c doing"></span>進行中<span class="lg sg-bar-c todo"></span>未開始<span class="lg sg-bar-c late"></span>延誤<span class="lg lg-today"></span>今天</div>
+      ${Cal.legend(false)}
       ${siteGantt(d.stages, d.today)}</section>
     <section class="dt-sec"><h3>🎨 客戶選材</h3>${mats ? `<ul class="dt-mats">${mats}</ul>` : '<div class="muted">沒有選材項目</div>'}</section>
     <div class="muted dt-foot">最後更新 ${esc(s.updated_at)}</div>`;
@@ -380,8 +373,10 @@ try { rot.hold = localStorage.getItem('hold') === '1'; } catch (e) { /* 無痕�
 
 function showPage(n) {
   rot.page = n;
+  if (n === 1) { cal.ym = null; cal.who = ''; renderCalendar(); }
   document.querySelectorAll('.page').forEach((el, i) => el.classList.toggle('on', i === n));
   document.querySelectorAll('.pg').forEach((el, i) => el.classList.toggle('on', i === n));
+  if (n === 1) calToNow();
   restartRotate();
 }
 

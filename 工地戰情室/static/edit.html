@@ -6,6 +6,7 @@
 <title>編輯工地｜工地戰情室</title>
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/edit.css">
+<link rel="stylesheet" href="/calendar.css">
 </head>
 <body>
 <header class="top">
@@ -31,7 +32,7 @@
     <button class="btn primary block" type="submit" id="btn-login">進入編輯頁</button>
     <div class="login-msg" id="login-msg"></div>
     <a class="hint" href="/">← 回大螢幕（不用密碼）</a>
-    <div class="hint" id="ver" style="margin-top:10px;font-size:12px">版本：2026-12-25 快來關心我</div>
+    <div class="hint" id="ver" style="margin-top:10px;font-size:12px">版本：2026-12-30 排工日曆</div>
   </form>
 </div>
 
@@ -60,10 +61,14 @@
   </main>
 </div>
 
+<!-- 排工視窗：新增排工、記開工完工、改預排 -->
+<dialog id="dlg" class="dlg"></dialog>
+
 <div id="toast" class="toast"></div>
 <datalist id="crew-list"></datalist>
 
 <script src="/common.js"></script>
+<script src="/calendar.js"></script>
 <script src="/edit.js"></script>
 </body>
 </html>

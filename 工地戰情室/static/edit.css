@@ -73,7 +73,7 @@ textarea { min-height: 80px; resize: vertical; }
 .texts textarea { font-weight: 400; min-height: 160px; }
 
 /* 工序 */
-.stage { display: grid; grid-template-columns: 66px 1.2fr 230px 1.3fr 150px 150px 140px; gap: 8px; align-items: center; padding: 8px; border-radius: 10px; border: 1px solid transparent; }
+.stage { display: grid; grid-template-columns: 66px 1.2fr 230px 1.3fr 200px 140px; gap: 8px; align-items: center; padding: 8px; border-radius: 10px; border: 1px solid transparent; }
 .stage + .stage { margin-top: 4px; }
 .stage:nth-child(odd) { background: rgba(255, 255, 255, .02); }
 .stage.s-done { opacity: .62; }
@@ -92,11 +92,25 @@ body.is-dragging, body.is-dragging * { cursor: grabbing !important; user-select:
 .seg button.on[data-v="未開始"] { background: #374151; color: #fff; font-weight: 800; }
 .seg button.on[data-v="進行中"] { background: #0369a1; color: #fff; font-weight: 800; }
 .seg button.on[data-v="完成"] { background: #15803d; color: #fff; font-weight: 800; }
-.mini { font-size: 12px; color: var(--muted); display: none; }
 .flag { font-size: 12px; color: #fca5a5; }
-.stage-head { display: grid; grid-template-columns: 66px 1.2fr 230px 1.3fr 150px 150px 140px; gap: 8px; padding: 0 8px 4px; font-size: 13px; color: var(--muted); }
+.stage-head { display: grid; grid-template-columns: 66px 1.2fr 230px 1.3fr 200px 140px; gap: 8px; padding: 0 8px 4px; font-size: 13px; color: var(--muted); }
 .addrow { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
 .addrow input { flex: 1; min-width: 160px; width: auto; }
+
+/* 排工日曆 */
+.unplanned { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 12px; }
+.c-plan .btn { width: 100%; }
+.dlg { background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 14px; padding: 20px; width: min(480px, calc(100vw - 24px)); }
+.dlg::backdrop { background: rgba(0, 0, 0, .65); }
+.dlg label { display: block; color: var(--muted); font-size: 14px; margin-bottom: 10px; }
+.dlg input, .dlg select { display: block; margin-top: 4px; color-scheme: dark; }
+.dlg .two { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.dlg .box { border: 1px solid var(--line); border-radius: 10px; padding: 12px; margin-bottom: 12px; }
+.dlg .box h3 { color: var(--text); }
+.dlg .cmp { display: grid; grid-template-columns: repeat(3, 1fr); text-align: center; }
+.dlg .cmp span { display: block; color: var(--muted); font-size: 13px; }
+.dlg .err { color: #fca5a5; font-weight: 700; min-height: 1.4em; margin: 6px 0; }
+.dlg .acts { display: flex; gap: 8px; flex-wrap: wrap; }
 
 /* 選材、收款 */
 .tbl { display: flex; flex-direction: column; gap: 6px; }
@@ -141,14 +155,13 @@ body.is-dragging, body.is-dragging * { cursor: grabbing !important; user-select:
 /* ── 平板 ── */
 @media (max-width: 1200px) {
   .stage-head { display: none; }
-  .mini { display: block; }
-  .stage { grid-template-columns: 42px minmax(0,1fr) minmax(0,1fr); grid-template-areas: "seq name name" "seq st st" "seq crew crew" "seq ps pe" "seq act act"; background: rgba(255, 255, 255, .03) !important; }
+  .stage { grid-template-columns: 42px minmax(0,1fr) minmax(0,1fr); grid-template-areas: "seq name name" "seq st st" "seq crew crew" "seq plan plan" "seq act act"; background: rgba(255, 255, 255, .03) !important; }
   .stage.s-doing { background: rgba(56, 189, 248, .07) !important; }
   .stage.late { background: rgba(239, 68, 68, .08) !important; }
   .stage .seq { grid-area: seq; align-self: stretch; grid-template-columns: 1fr; grid-template-rows: 1fr 36px 36px; }
   .stage .grip { grid-row: auto; }
   .stage .c-name { grid-area: name; } .stage .c-st { grid-area: st; } .stage .c-crew { grid-area: crew; }
-  .stage .c-ps { grid-area: ps; } .stage .c-pe { grid-area: pe; } .stage .c-act { grid-area: act; }
+  .stage .c-plan { grid-area: plan; } .stage .c-act { grid-area: act; }
   .stage + .stage { margin-top: 10px; }
   .pay { grid-template-columns: 70px 80px 1fr; }
   .pay .c-amt, .pay .c-stage { grid-column: span 1; }

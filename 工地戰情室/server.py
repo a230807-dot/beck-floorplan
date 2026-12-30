@@ -46,7 +46,7 @@ PIN_LOCK_MINUTES = 10
 SESSION_HOURS = 12
 STALE_DAYS = 3  # 超過幾天沒人更新，大螢幕卡片變灰
 
-APP_VERSION = "2026-12-25 快來關心我"  # 每次更新改這裡，編輯頁登入畫面和設定頁會顯示
+APP_VERSION = "2026-12-30 排工日曆"  # 每次更新改這裡，編輯頁登入畫面和設定頁會顯示
 EDITORS = ["權鵬", "許珀源", "安安", "丁楚祐"]
 DEFAULT_STAGES = ["保護工程", "拆除", "水電", "泥作", "木工", "油漆", "系統櫃", "燈具安裝", "清潔", "驗收"]
 STAGE_STATUS = ["未開始", "進行中", "完成"]
@@ -83,7 +83,13 @@ CREATE TABLE IF NOT EXISTS stages(
   site_id INTEGER NOT NULL REFERENCES sites(id) ON DELETE CASCADE,
   seq INTEGER NOT NULL, name TEXT NOT NULL,
   status TEXT DEFAULT '未開始', crew TEXT DEFAULT '',
-  plan_start TEXT DEFAULT '', plan_end TEXT DEFAULT ''
+  plan_start TEXT DEFAULT '', plan_end TEXT DEFAULT '',
+  actual_start TEXT DEFAULT '', actual_end TEXT DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS plan_changes(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  stage_id INTEGER NOT NULL REFERENCES stages(id) ON DELETE CASCADE,
+  ts TEXT NOT NULL, editor TEXT DEFAULT '', detail TEXT DEFAULT '', reason TEXT DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS materials(
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -126,14 +132,16 @@ SITE_FIELDS = {"name": "案名", "client": "客戶姓名", "phone": "電話", "a
                "end_date": "預計完工日", "contract_amount": "合約總價", "manual_light": "手動狀態燈"}
 SITE_TEXTS = {"caution": "注意事項", "scope": "施工內容"}  # 詳情頁的長文字，不用密碼就看得到
 STAGE_FIELDS = {"name": "工序名稱", "status": "狀態", "crew": "工班",
-                "plan_start": "預計進場日", "plan_end": "預計完成日"}
+                "plan_start": "預排開始", "plan_end": "預排結束",
+                "actual_start": "實際開工日", "actual_end": "實際完工日"}
 MAT_FIELDS = {"item": "項目", "due_date": "截止日", "status": "狀態", "note": "備註"}
 PAY_FIELDS = {"pct": "比例%", "trigger_text": "觸發條件", "trigger_stage": "綁定工序",
               "amount": "金額", "claim_ready": "手動標記可請款", "received": "已收款",
               "received_date": "收款日"}
 CREW_FIELDS = {"name": "工班名稱", "trade": "工種", "contact": "聯絡人", "phone": "電話", "note": "備註"}
 INT_FIELDS = {"contract_amount", "pct", "amount", "claim_ready", "received"}
-DATE_FIELDS = {"start_date", "end_date", "plan_start", "plan_end", "due_date", "received_date"}
+DATE_FIELDS = {"start_date", "end_date", "plan_start", "plan_end", "actual_start", "actual_end",
+               "due_date", "received_date"}
 
 
 class ApiError(Exception):
@@ -164,6 +172,14 @@ def init_db():
         for col in SITE_TEXTS:  # 舊資料庫補上新欄位，原本的資料不動
             if col not in have:
                 conn.execute(f"ALTER TABLE sites ADD COLUMN {col} TEXT DEFAULT ''")
+        have = {r["name"] for r in conn.execute("PRAGMA table_info(stages)")}
+        if "actual_start" not in have:  # 換成排工日曆版：先留一份更新前的資料，再補欄位；原本的日期就當預排
+            keep = sqlite3.connect(os.path.join(BACKUP_DIR, "warroom-排工日曆更新前.db"))
+            conn.commit()
+            conn.backup(keep)
+            keep.close()
+            conn.execute("ALTER TABLE stages ADD COLUMN actual_start TEXT DEFAULT ''")
+            conn.execute("ALTER TABLE stages ADD COLUMN actual_end TEXT DEFAULT ''")
         conn.execute("PRAGMA journal_mode = WAL")
         if not get_setting(conn, "pin_hash"):  # 第一次：密碼預設 0000
             set_pin(conn, DEFAULT_PIN, is_default=True)
@@ -350,6 +366,8 @@ def seed_samples(conn):
 
     for sid in (a, b, c, e):
         add_log(conn, "系統", sid, "建立範例工地", "")
+    conn.execute("UPDATE stages SET actual_start=plan_start WHERE status!='未開始'")
+    conn.execute("UPDATE stages SET actual_end=plan_end WHERE status='完成'")
     # 陳宅模擬「5 天沒人更新」
     conn.execute("UPDATE sites SET updated_at=? WHERE id=?",
                  ((datetime.now() - timedelta(days=5)).strftime("%Y-%m-%d %H:%M"), b))
@@ -361,6 +379,36 @@ def pd(s):
         return date.fromisoformat(s) if s else None
     except ValueError:
         return None
+
+
+def stage_dates(s, today):
+    """一個工序在日曆上怎麼畫。預排（due_start～due）永遠不動，不會因為前面的工種延誤而順延。
+    start～end：最新日期（實際優先；還沒做完就至少到今天）。delay＝超過預排幾天；wait＝該進場卻還沒進場幾天。"""
+    ps, pe = pd(s["plan_start"]), pd(s["plan_end"])
+    ps, pe = ps or pe, pe or ps
+    if ps and pe < ps:
+        ps, pe = pe, ps
+    a, b = pd(s["actual_start"]), pd(s["actual_end"])
+    delay = wait = 0
+    if s["status"] == "完成":
+        end = b or max(filter(None, (a, pe)), default=None)
+        start = min(a or ps or end, end) if end else None
+        delay = max(0, (b - pe).days) if b and pe else 0
+    elif s["status"] == "進行中":
+        start = a or (min(ps, today) if ps else None)
+        end = max(pe or today, today) if start else None
+        delay = max(0, (today - pe).days) if pe else 0
+    else:
+        start, end = ps, (max(pe, today) if pe else None)
+        wait = max(0, (today - ps).days) if ps else 0
+    iso = lambda d: d.isoformat() if d else ""  # noqa: E731
+    return {"start": iso(start), "end": iso(end), "due_start": iso(ps), "due": iso(pe), "delay": delay, "wait": wait}
+
+
+def stage_view(s, site, today, conflict_ids):
+    """日曆用的工序資料（大螢幕不用密碼也會拿到，所以只放工種、工班、日期）"""
+    return {**{k: s[k] for k in ("id", "name", "status", "crew", "plan_start", "plan_end", "actual_start", "actual_end")},
+            "site_id": site["id"], "site": site["name"], "conflict": s["id"] in conflict_ids, **stage_dates(s, today)}
 
 
 def worse(a, b):
@@ -441,7 +489,8 @@ def analyze_site(site, stages, mats, pays, today, conflict_stage_ids=frozenset()
     # 自動燈號
     red, yellow = [], []
     for s in delayed:
-        red.append(f"{s['name']} 已延誤 {s['days']} 天")
+        d = stage_dates(s, today)
+        red.append(f"{s['name']} 應進場 {d['wait']} 天仍未開始" if d["wait"] else f"{s['name']} 已延誤 {s['days']} 天")
     ed = pd(site["end_date"])
     if ed and ed < today and done < total:
         red.append(f"已超過預計完工日 {(today - ed).days} 天")
@@ -473,22 +522,16 @@ def analyze_site(site, stages, mats, pays, today, conflict_stage_ids=frozenset()
 
 
 def crew_bars(conn, today):
-    """所有進行中工地、尚未完成、有工班和日期的工序。"""
+    """所有進行中工地、尚未完成、有工班和日期的工序，日期用最新的（做超過預排就算到今天）。"""
     rows = conn.execute(
-        """SELECT st.id, st.site_id, st.name, st.crew, st.plan_start, st.plan_end, st.status, s.name AS site_name
-           FROM stages st JOIN sites s ON s.id = st.site_id
-           WHERE s.closed = 0 AND st.status != '完成' AND TRIM(st.crew) != ''
-             AND st.plan_start != '' AND st.plan_end != ''""").fetchall()
+        """SELECT st.*, s.name AS site_name FROM stages st JOIN sites s ON s.id = st.site_id
+           WHERE s.closed = 0 AND st.status != '完成' AND TRIM(st.crew) != ''""").fetchall()
     bars = []
     for r in rows:
-        ps, pe = pd(r["plan_start"]), pd(r["plan_end"])
-        if not ps or not pe:
-            continue
-        if pe < ps:
-            ps, pe = pe, ps
-        bars.append({"id": r["id"], "site_id": r["site_id"], "site": r["site_name"], "stage": r["name"],
-                     "crew": r["crew"].strip(), "start": ps.isoformat(), "end": pe.isoformat(),
-                     "status": r["status"], "conflict": False, "_s": ps, "_e": pe})
+        d = stage_dates(r, today)
+        if d["start"]:
+            bars.append({"id": r["id"], "site_id": r["site_id"], "site": r["site_name"], "stage": r["name"],
+                         "crew": r["crew"].strip(), "conflict": False, "_s": pd(d["start"]), "_e": pd(d["end"])})
     # 撞期偵測：同一工班、不同工地、日期重疊，且還沒過去
     conflicts = []
     by_crew = {}
@@ -516,7 +559,7 @@ def dashboard_data(conn):
     sites = conn.execute("SELECT id FROM sites WHERE closed=0 ORDER BY start_date, id").fetchall()
     now = datetime.now()
     week_end = today + timedelta(days=7)
-    cards = []
+    cards, events, goals = [], [], []
     # 大螢幕不放金額、客戶電話地址：這裡只挑要顯示的欄位，不要整筆 site 丟出去
     alerts = {"upcoming": [], "materials": [], "delayed": [], "conflicts": conflicts}
     for r in sites:
@@ -538,6 +581,8 @@ def dashboard_data(conn):
                       "materials": [{"item": x["item"], "date": x["due_date"], "status": x["status"],
                                      "days": (pd(x["due_date"]) - today).days if pd(x["due_date"]) else None}
                                     for x in mats]})
+        events += [stage_view(s, site, today, conflict_ids) for s in stages]
+        goals.append({"site_id": site["id"], "site": site["name"], "date": site["end_date"]})
         for s in stages:  # 未來 7 天（含今天）要進場的工種
             ps = pd(s["plan_start"])
             if s["status"] == "未開始" and ps and today <= ps <= week_end:
@@ -561,20 +606,9 @@ def dashboard_data(conn):
                "mat_overdue": sum(1 for x in alerts["materials"] if x["days"] < 0),
                "delayed": len(alerts["delayed"]), "conflicts": len(conflicts)}
 
-    # 甘特：今天起 28 天
-    win_end = today + timedelta(days=27)
-    rows = {}
-    for b in bars:
-        if b["_e"] < today or b["_s"] > win_end:
-            continue
-        rows.setdefault(b["crew"], []).append({k: v for k, v in b.items() if not k.startswith("_")})
-    gantt_rows = [{"crew": c, "conflict": any(x["conflict"] for x in lst),
-                   "bars": sorted(lst, key=lambda x: x["start"])} for c, lst in rows.items()]
-    gantt_rows.sort(key=lambda r: (not r["conflict"], min(x["start"] for x in r["bars"])))
-    site_order = [c["id"] for c in sorted(cards, key=lambda c: c["id"])]
     return {"today": today.isoformat(), "generated": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-            "summary": summary, "cards": cards, "alerts": alerts, "site_order": site_order,
-            "gantt": {"start": today.isoformat(), "days": 28, "rows": gantt_rows},
+            "summary": summary, "cards": cards, "alerts": alerts,
+            "calendar": {"events": events, "goals": goals},
             "urls": server_urls()}
 
 
@@ -662,13 +696,11 @@ def api_dashboard_site(conn, m, body, q):
     bars, _ = crew_bars(conn, today)
     cids = frozenset(b["id"] for b in bars if b["conflict"])
     a = analyze_site(site, stages, mats, pays, today, cids)
-    late = {s["id"] for s in a["delayed"]}
     return {"today": today.isoformat(),
             "site": {k: site[k] for k in ("id", "name", "sales", "engineer", "start_date", "end_date",
                                           "caution", "scope", "updated_at")},
             "analysis": {k: a[k] for k in ("progress", "done", "total", "light", "reasons")},
-            "stages": [{**{k: s[k] for k in ("name", "status", "crew", "plan_start", "plan_end")},
-                        "late": s["id"] in late, "conflict": s["id"] in cids} for s in stages],
+            "stages": [stage_view(s, site, today, cids) for s in stages],
             "materials": [{k: x[k] for k in ("item", "due_date", "status")} for x in mats]}
 
 
@@ -801,12 +833,14 @@ def api_site_get(conn, m, body, q):
     cids = frozenset(b["id"] for b in bars if b["conflict"])
     a = analyze_site(site, stages, mats, pays, today, cids)
     for s in stages:
-        s["conflict"] = s["id"] in cids
-        pe = pd(s["plan_end"])
-        s["delayed"] = bool(s["status"] != "完成" and pe and pe < today)
+        s.update(stage_view(s, site, today, cids), changes=[])
+    by_id = {s["id"]: s for s in stages}
+    for c in conn.execute("""SELECT c.* FROM plan_changes c JOIN stages st ON st.id=c.stage_id
+                             WHERE st.site_id=? ORDER BY c.id DESC""", (sid,)):
+        by_id[c["stage_id"]]["changes"].append({k: c[k] for k in ("ts", "editor", "detail", "reason")})
     notes = [dict(r) for r in conn.execute("SELECT * FROM notes WHERE site_id=? ORDER BY id DESC", (sid,))]
     logs = [dict(r) for r in conn.execute("SELECT * FROM logs WHERE site_id=? ORDER BY id DESC LIMIT 80", (sid,))]
-    return {"site": site, "stages": stages, "materials": mats, "payments": pays, "notes": notes, "logs": logs,
+    return {"today": today.isoformat(), "site": site, "stages": stages, "materials": mats, "payments": pays, "notes": notes, "logs": logs,
             "analysis": {k: a[k] for k in ("progress", "light", "auto_light", "manual_light", "reasons", "done", "total")}}
 
 
@@ -876,31 +910,95 @@ def stage_site(conn, stage_id):
     return dict(r)
 
 
-def api_stage_update(conn, m, body, q):
-    ed = need_editor(body)
-    st = stage_site(conn, int(m.group(1)))
-    _, diffs = update_row(conn, "stages", st["id"], STAGE_FIELDS, body)
+def change_stage(conn, ed, st, body, action=None):
+    """改一個工序。改狀態會自動記實際日期；已經排好的預排日期鎖住，要改一定要寫原因。"""
+    today = date.today().isoformat()
+    new = {k: clean_value(k, body[k]) if k in body else st[k] for k in STAGE_FIELDS}
+    if not new["name"]:
+        raise ApiError("工序名稱不能空白")
+    if new["status"] not in STAGE_STATUS:
+        raise ApiError("狀態不對")
+    # 實際日期跟著狀態走
+    if new["status"] == "未開始":
+        new["actual_start"] = new["actual_end"] = ""
+    elif new["status"] == "進行中":
+        new["actual_end"] = ""
+        if st["status"] == "未開始" and not new["actual_start"]:
+            new["actual_start"] = today
+    elif st["status"] != "完成" and not new["actual_end"]:
+        new["actual_end"] = today
+    if max(new["actual_start"], new["actual_end"]) > today:
+        raise ApiError("實際日期不能是未來的日子")
+    if new["actual_start"] and new["actual_end"] and new["actual_end"] < new["actual_start"]:
+        raise ApiError("完工日不能比開工日早")
+    # 預排
+    plan = ("plan_start", "plan_end")
+    reason = str(body.get("reason") or "").strip()
+    changed = any(new[k] != st[k] for k in plan)
+    locked = any(st[k] and new[k] != st[k] for k in plan)
+    if changed:
+        if bool(new["plan_start"]) != bool(new["plan_end"]):
+            raise ApiError("預排的開始和結束都要填")
+        if new["plan_end"] < new["plan_start"]:
+            raise ApiError("結束日不能比開始日早")
+        if locked and not reason:
+            raise ApiError("預排已經鎖住，要改請先寫原因")
+    _, diffs = update_row(conn, "stages", st["id"], STAGE_FIELDS, new)
+    if locked:
+        old = "～".join(st[k] or "未定" for k in plan)
+        detail = f"{old} → {'～'.join(new[k] for k in plan) if new['plan_start'] else '取消預排'}"
+        conn.execute("INSERT INTO plan_changes(stage_id, ts, editor, detail, reason) VALUES(?,?,?,?,?)",
+                     (st["id"], now_str(), ed, detail, reason))
+        diffs.append(f"改預排原因：{reason}")
     if diffs:
         touch(conn, st["site_id"])
-        add_log(conn, ed, st["site_id"], f"修改工序「{st['name']}」", "；".join(diffs))
+        add_log(conn, ed, st["site_id"], action or f"修改工序「{st['name']}」",
+                (f"{st['name']}：" if action else "") + "；".join(diffs))
     return {"ok": True}
+
+
+def api_stage_update(conn, m, body, q):
+    return change_stage(conn, need_editor(body), stage_site(conn, int(m.group(1))), body)
 
 
 def api_stage_done(conn, m, body, q):
-    """一鍵完成：這個工序變完成，下一個未完成的工序自動變進行中。"""
+    """一鍵完成：記下今天完工。下一個工序不會自動開工，要真的進場才按，才看得出誰沒進場。"""
+    return change_stage(conn, need_editor(body), stage_site(conn, int(m.group(1))), {"status": "完成"}, "工序完成")
+
+
+def api_schedule(conn, m, body, q):
+    """從日曆排工：工地裡有同名、還沒排日期的工序就直接填進去，沒有才新增一個。"""
     ed = need_editor(body)
-    st = stage_site(conn, int(m.group(1)))
-    conn.execute("UPDATE stages SET status='完成' WHERE id=?", (st["id"],))
-    detail = f"{st['name']}：{st['status']} → 完成"
-    nxt = conn.execute("""SELECT * FROM stages WHERE site_id=? AND status!='完成' AND id!=?
-                          AND (seq > ? OR (seq = ? AND id > ?)) ORDER BY seq, id LIMIT 1""",
-                       (st["site_id"], st["id"], st["seq"], st["seq"], st["id"])).fetchone()
-    if nxt and nxt["status"] == "未開始":
-        conn.execute("UPDATE stages SET status='進行中' WHERE id=?", (nxt["id"],))
-        detail += f"；下一個「{nxt['name']}」自動改為進行中"
-    touch(conn, st["site_id"])
-    add_log(conn, ed, st["site_id"], "工序完成", detail)
-    return {"ok": True}
+    sid = int(m.group(1))
+    if not conn.execute("SELECT 1 FROM sites WHERE id=?", (sid,)).fetchone():
+        raise ApiError("找不到這個工地", 404)
+    name, crew = str(body.get("name") or "").strip(), str(body.get("crew") or "").strip()
+    ps, pe = clean_value("plan_start", body.get("plan_start")), clean_value("plan_end", body.get("plan_end"))
+    if not name:
+        raise ApiError("請選工種")
+    if not ps or not pe:
+        raise ApiError("預排的開始和結束都要填")
+    if pe < ps:
+        raise ApiError("結束日不能比開始日早")
+    lst = [dict(r) for r in conn.execute("SELECT * FROM stages WHERE site_id=? ORDER BY seq, id", (sid,))]
+    # 已完成又沒日期的，只有補過去的日期才填進去；排未來的日期代表再進場一次
+    st = next((x for x in lst if x["name"] == name and not x["plan_start"] and not x["plan_end"]
+               and (x["status"] != "完成" or pe <= date.today().isoformat())), None)
+    if st:
+        change_stage(conn, ed, st, {"plan_start": ps, "plan_end": pe, **({"crew": crew} if crew else {})}, "排工")
+        return {"ok": True, "id": st["id"]}
+    before = [i for i, x in enumerate(lst) if x["plan_start"] and x["plan_start"] <= ps]
+    after = [i for i, x in enumerate(lst) if x["plan_start"] and x["plan_start"] > ps]
+    at = before[-1] + 1 if before else after[0] if after else len(lst)
+    new_id = conn.execute("INSERT INTO stages(site_id, seq, name, crew, plan_start, plan_end) VALUES(?,?,?,?,?,?)",
+                          (sid, 0, name, crew, ps, pe)).lastrowid
+    ids = [x["id"] for x in lst]
+    ids.insert(at, new_id)
+    for i, x in enumerate(ids):
+        conn.execute("UPDATE stages SET seq=? WHERE id=?", (i + 1, x))
+    touch(conn, sid)
+    add_log(conn, ed, sid, "排工", f"新增 {name}（{crew or '工班未定'}）{ps}～{pe}")
+    return {"ok": True, "id": new_id}
 
 
 def api_stage_move(conn, m, body, q):
@@ -1042,7 +1140,8 @@ def api_logs(conn, m, body, q):
 EXPORTS = {
     "sites": ("工地總表", None),
     "stages": ("工序", """SELECT s.name 案名, st.seq 順序, st.name 工序, st.status 狀態, st.crew 工班,
-                       st.plan_start 預計進場日, st.plan_end 預計完成日
+                       st.plan_start 預排開始, st.plan_end 預排結束,
+                       st.actual_start 實際開工日, st.actual_end 實際完工日
                        FROM stages st JOIN sites s ON s.id=st.site_id ORDER BY s.id, st.seq"""),
     "materials": ("客戶選材", """SELECT s.name 案名, m.item 項目, m.due_date 截止日, m.status 狀態, m.note 備註
                        FROM materials m JOIN sites s ON s.id=m.site_id ORDER BY s.id, m.due_date"""),
@@ -1173,6 +1272,7 @@ ROUTES = [
     ("POST", r"/api/sites/(\d+)/delete", api_site_delete),
     ("POST", r"/api/sites/(\d+)/stages", api_stage_add),
     ("POST", r"/api/sites/(\d+)/stages/order", api_stage_order),
+    ("POST", r"/api/sites/(\d+)/schedule", api_schedule),
     ("POST", r"/api/sites/(\d+)/materials", api_mat_add),
     ("POST", r"/api/sites/(\d+)/notes", api_note_add),
     ("POST", r"/api/sites/(\d+)/payments/recalc", api_pay_recalc),
@@ -1200,7 +1300,8 @@ PUBLIC_PREFIX = "/api/dashboard/"  # 大螢幕的工地詳情
 STATIC_FILES = {
     "/": "index.html", "/index.html": "index.html", "/edit": "edit.html", "/edit.html": "edit.html",
     "/dashboard.js": "dashboard.js", "/dashboard.css": "dashboard.css",
-    "/edit.js": "edit.js", "/edit.css": "edit.css", "/common.js": "common.js", "/favicon.svg": "favicon.svg",
+    "/edit.js": "edit.js", "/edit.css": "edit.css", "/common.js": "common.js",
+    "/calendar.js": "calendar.js", "/calendar.css": "calendar.css", "/favicon.svg": "favicon.svg",
 }
 MIME = {".html": "text/html; charset=utf-8", ".js": "application/javascript; charset=utf-8",
         ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml"}

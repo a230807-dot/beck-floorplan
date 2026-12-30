@@ -6,6 +6,7 @@
 <title>工地戰情室｜貝克室內裝修</title>
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/dashboard.css">
+<link rel="stylesheet" href="/calendar.css">
 </head>
 <body>
 <header class="top">
@@ -18,7 +19,7 @@
     <div class="url" id="url" hidden></div>
     <div class="pager" role="tablist" aria-label="切換頁面">
       <button type="button" class="pg on" data-page="0">① 工地總覽</button>
-      <button type="button" class="pg" data-page="1">② 工班排程</button>
+      <button type="button" class="pg" data-page="1">② 排工日曆</button>
       <button type="button" class="pg" data-page="2">③ 待選材料</button>
     </div>
     <button class="btn" id="btn-hold" type="button" title="按一下停在目前這頁，不自動切換">⏸ 停在這頁</button>
@@ -40,14 +41,11 @@
   </div>
 </section>
 
-<!-- 第二頁：未來 4 週工班排程 -->
-<section class="page" id="page-1" aria-label="工班排程">
-  <div class="gantt-wrap">
-    <div class="sec-head">
-      <h2>工班排程 <small>未來 4 週</small></h2>
-      <div class="legend"><span class="lg lg-ok"></span>已排 <span class="lg lg-bad"></span>撞期（同工班同時排兩個工地）<span class="lg lg-today"></span>今天</div>
-    </div>
-    <div class="gantt" id="gantt"></div>
+<!-- 第二頁：所有工地的排工日曆 -->
+<section class="page" id="page-1" aria-label="排工日曆">
+  <div class="gantt-wrap cal-page">
+    <div id="cal-head"></div>
+    <div class="cal-scroll" id="cal-body"></div>
   </div>
 </section>
 
@@ -68,6 +66,7 @@
 <footer class="foot">每 60 秒自動更新 · 三頁每 20 秒輪流 · 資料來源：公司內網 · <span id="gen"></span></footer>
 
 <script src="/common.js"></script>
+<script src="/calendar.js"></script>
 <script src="/dashboard.js"></script>
 </body>
 </html>

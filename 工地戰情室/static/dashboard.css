@@ -214,42 +214,22 @@ body.dt-open { overflow: hidden; }
 .sg-head span { position: absolute; bottom: .2rem; font-size: .82rem; color: var(--muted); white-space: nowrap; padding-left: 2px; }
 .sg-head span.we { color: #fca5a5; }
 .sg-bar { position: absolute; top: 50%; transform: translateY(-50%); height: 1.5rem; border-radius: .35rem; min-width: 4px; }
-.sg-bar.todo, .sg-bar-c.todo { background: #64748b; } .sg-bar.doing, .sg-bar-c.doing { background: #0ea5e9; }
-.sg-bar.done, .sg-bar-c.done { background: #16a34a; } .sg-bar.late, .sg-bar-c.late { background: var(--red); }
+.sg-bar.done { opacity: .55; }
 .sg-none { position: relative; display: inline-block; padding: .5rem; color: var(--muted); font-size: .95rem; }
 
-/* ── 甘特圖 ── */
+/* ── 第二、三頁 ── */
 .gantt-wrap { min-height: 70vh; background: var(--panel); border: 1px solid var(--line); border-radius: .9rem; padding: 1rem 1.1rem; }
 .sec-head { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: .5rem; margin-bottom: .7rem; }
 .sec-head h2 { font-size: 1.5rem; }
 .sec-head small { color: var(--muted); font-size: 1rem; font-weight: 400; margin-left: .4rem; }
 .legend { color: var(--muted); font-size: .95rem; display: flex; align-items: center; gap: .4rem; }
-.lg { display: inline-block; width: 1.4rem; height: .8rem; border-radius: .2rem; margin-left: .7rem; }
-.lg-ok { background: #3b82f6; } .lg-bad { background: var(--red); } .lg-today { background: rgba(245, 184, 61, .45); }
-.gantt { --label: 11rem; overflow-x: auto; }
-.g-inner { min-width: 60rem; position: relative; }
-.g-head, .g-row { display: grid; grid-template-columns: var(--label) 1fr; }
-.g-head { position: sticky; top: 0; }
-.g-days { display: grid; grid-template-columns: repeat(28, 1fr); }
-.g-day { text-align: center; font-size: .78rem; color: var(--muted); padding: .2rem 0; border-left: 1px solid var(--line); line-height: 1.15; }
-.g-day.we { color: #fca5a5; background: rgba(255, 255, 255, .025); }
-.g-day.today { background: rgba(245, 184, 61, .25); color: var(--accent); font-weight: 800; }
-.g-day.wk { border-left: 2px solid #3a4a66; }
-.g-row { border-top: 1px solid var(--line); }
-.g-label { padding: .45rem .5rem .45rem 0; font-weight: 700; font-size: 1.05rem; display: flex; flex-direction: column; justify-content: center; }
-.g-label.bad { color: #f87171; }
-.g-label small { font-weight: 400; font-size: .8rem; color: #fca5a5; }
-.g-track { position: relative; }
-.g-bg { position: absolute; inset: 0; display: grid; grid-template-columns: repeat(28, 1fr); pointer-events: none; }
-.g-bg i { border-left: 1px solid rgba(255, 255, 255, .04); }
-.g-bg i.we { background: rgba(255, 255, 255, .025); }
-.g-bg i.today { background: rgba(245, 184, 61, .12); }
-.g-bg i.wk { border-left: 2px solid #2c3a52; }
-.g-bar { position: absolute; height: 1.9rem; border-radius: .35rem; padding: 0 .45rem; font-size: .85rem; line-height: 1.9rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: #fff; font-weight: 600; box-shadow: inset 0 -2px 0 rgba(0, 0, 0, .25); }
-.g-bar.cut-l { border-top-left-radius: 0; border-bottom-left-radius: 0; }
-.g-bar.cut-r { border-top-right-radius: 0; border-bottom-right-radius: 0; }
-.g-bar.bad { background: repeating-linear-gradient(45deg, #dc2626 0 .6rem, #b91c1c .6rem 1.2rem) !important; outline: 2px solid #fecaca; animation: blink 1.6s infinite; }
-.g-empty { color: var(--muted); padding: 1rem 0; }
+
+/* ── 排工日曆：工地多時在框內捲動，自動停在這一週 ── */
+.cal-page { height: calc(100vh - 8.5rem); min-height: 32rem; display: flex; flex-direction: column; }
+.cal-page h2 { font-size: 1.5rem; }
+.cal-page h2 small { color: var(--muted); font-size: 1rem; font-weight: 400; margin-left: .4rem; }
+.cal-page select { font: inherit; font-weight: 700; color: var(--text); background: var(--panel-2); border: 1px solid var(--line); border-radius: .5rem; padding: .45rem .7rem; }
+.cal-scroll { position: relative; overflow-y: auto; flex: 1; min-height: 0; border-radius: 12px; }
 
 .foot { color: var(--muted); font-size: .85rem; text-align: center; margin-top: 1rem; }
 
@@ -274,7 +254,8 @@ body.dt-open { overflow: hidden; }
   .sum b { font-size: 1.8rem; }
   .sum-mini { margin-left: 0; align-items: flex-start; }
   .brand h1 { font-size: 1.6rem; }
-  .gantt { --label: 6.5rem; }
+  .cal-page { height: auto; }
+  .cal-page .cal-scroll { max-height: 75vh; }
   .mb-row { grid-template-columns: 1fr; }
   .dt { padding: 0; }
   .dt-box { border: 0; border-radius: 0; padding: 0 16px 24px; }
