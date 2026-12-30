@@ -1,0 +1,6 @@
+data/
+backup/
+__pycache__/
+.DS_Store
+*.md
+啟動.command
